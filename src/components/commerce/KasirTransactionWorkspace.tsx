@@ -25,6 +25,8 @@ import { getLiveCustomersAction, saveImportedCustomersAction } from '@/app/actio
 import { ServiceOrderStatus } from '@/lib/types';
 import { Salutation, extractSalutation, formatCustomerName } from '@/lib/salutationHelper';
 import { normalizePhoneNumber } from '@/lib/normalizePhoneNumber';
+import { RekapTransaksiModal, PelunasanPengambilanModal } from './TransactionBoard';
+import { settle, setPickedUp, needsAction, type SettleMethod } from '@/domains/commerce/settlement';
 
 /** Dua nomor dianggap sama bila bentuk bakunya (628xxxx) sama; data lama tidak diubah. */
 const samePhone = (a?: string | null, b?: string | null): boolean => {
@@ -88,6 +90,12 @@ interface TransactionRecord {
   estimatedCompletion?: string;
   itemPhotoUrl?: string | null;
   items?: PosOrderItem[];
+  /** Tanggal nota (ISO). Nota lama tidak punya. */
+  date?: string;
+  pickup_tracked?: boolean;
+  picked_up?: Record<string, boolean>;
+  settled_at?: string;
+  settle_method?: 'CASH' | 'QRIS_TRANSFER';
 }
 
 export interface PosCustomerItem {
@@ -132,6 +140,7 @@ export function KasirTransactionWorkspace({
   const [showSpkModal, setShowSpkModal] = useState<boolean>(false);
   const [showPickupModal, setShowPickupModal] = useState<boolean>(false);
   const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
+  const [showSettleModal, setShowSettleModal] = useState<boolean>(false);
   const [showStatsModal, setShowStatsModal] = useState<boolean>(false);
   const [showMemberModal, setShowMemberModal] = useState<boolean>(false);
   const [showImportExportModal, setShowImportExportModal] = useState<boolean>(false);
@@ -949,6 +958,32 @@ export function KasirTransactionWorkspace({
     }
   };
 
+  // Pelunasan sisa DP (Tunai/Transfer) dan pencatatan pengambilan per layanan
+  const handleSettleTransaction = (id: string, method: SettleMethod): string | null => {
+    const target = recentTransactions.find(t => t.id === id);
+    if (!target) return 'Nota tidak ditemukan.';
+    const res = settle(target, method, new Date().toISOString());
+    if (!res.ok) return res.error;
+    saveRecentTransactions(recentTransactions.map(t => (t.id === id ? res.trx : t)));
+    try {
+      TransactionManagementService.settleRegularTransaction(businessId, id, method, res.trx.settled_at as string);
+    } catch (err) {
+      console.error('Gagal menyinkronkan pelunasan ke rekap Owner', err);
+    }
+    return null;
+  };
+
+  const handlePickupItem = (id: string, key: string, value: boolean): string | null => {
+    const target = recentTransactions.find(t => t.id === id);
+    if (!target) return 'Nota tidak ditemukan.';
+    const res = setPickedUp(target, key, value);
+    if (!res.ok) return res.error;
+    saveRecentTransactions(recentTransactions.map(t => (t.id === id ? res.trx : t)));
+    return null;
+  };
+
+  const settleTodoCount = useMemo(() => recentTransactions.filter(t => needsAction(t)).length, [recentTransactions]);
+
   const [requestedApprovals, setRequestedApprovals] = useState(() => {
     if (isDemo) {
       return [
@@ -1142,6 +1177,9 @@ export function KasirTransactionWorkspace({
       estimatedCompletion: finalEstimatedCompletion,
       itemPhotoUrl: itemPhotoUrl,
       items: finalItems,
+      date: new Date().toISOString(),
+      pickup_tracked: true,
+      picked_up: {},
     };
 
     saveRecentTransactions([newTrx, ...recentTransactions]);
@@ -1683,7 +1721,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
         <div className="space-y-6">
 
           {/* MAIN ACTION BUTTONS: [Buat Nota Reguler] [Top-Up Deposit] [SPK Kerja] [Pengambilan Barang] */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() => {
@@ -1725,11 +1763,22 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
             </button>
             <button
               type="button"
-              onClick={() => setShowPickupModal(true)}
-              className="p-3.5 sm:p-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
+              onClick={() => setShowSettleModal(true)}
+              className="relative p-3.5 sm:p-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
             >
               <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>Pengambilan</span>
+              <span>Pelunasan &amp; Pengambilan</span>
+              {settleTodoCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[22px] h-[22px] px-1 rounded-full bg-red-600 text-white text-[11px] font-black flex items-center justify-center">{settleTodoCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistoryModal(true)}
+              className="p-3.5 sm:p-4 bg-slate-700 hover:bg-slate-600 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center col-span-2 sm:col-span-1"
+            >
+              <FileText className="w-5 h-5 shrink-0" />
+              <span>Rekap Transaksi ({recentTransactions.length})</span>
             </button>
           </div>
 
@@ -2518,10 +2567,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-900 font-bold">
-                    <th className="p-3">ID Pelanggan</th>
                     <th className="p-3">Nama Pelanggan</th>
                     <th className="p-3">No. WhatsApp</th>
-                    <th className="p-3">Total Transaksi</th>
                     {isLoyaltyActive && <th className="p-3">Poin Loyalty</th>}
                     <th className="p-3">Kunjungan Terakhir</th>
                     <th className="p-3 text-right">Aksi</th>
@@ -2530,25 +2577,14 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
                   {customerList.map(c => (
                     <tr key={c.id} className="hover:bg-slate-100 dark:hover:bg-slate-900/60">
-                      <td className="p-3 font-mono text-slate-500 dark:text-slate-400">{c.id}</td>
                       <td className="p-3 font-bold text-slate-900 dark:text-white">{c.name}</td>
                       <td className="p-3 font-mono text-emerald-600 dark:text-emerald-400">{c.phone}</td>
-                      <td className="p-3 font-bold text-blue-600 dark:text-blue-400">{c.totalTrx} Trx</td>
                       {isLoyaltyActive && (
                         <td className="p-3 font-bold text-purple-600 dark:text-purple-400">{c.loyaltyPoints ?? 0} Pts</td>
                       )}
                       <td className="p-3 font-mono text-slate-500 dark:text-slate-400">{c.lastVisit}</td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenStandaloneTopup(c)}
-                            className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded text-[11px] flex items-center gap-1 shadow-sm cursor-pointer"
-                            title="Top-up Deposit Pelanggan"
-                          >
-                            <Wallet className="w-3 h-3" />
-                            <span>+ Top-Up</span>
-                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -5067,53 +5103,24 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
         </div>
       )}
 
-      {/* MODAL: RIWAYAT NOTA TRANSAKSI */}
+      {/* MODAL: REKAP TRANSAKSI (semua periode, bisa dicari dan disaring) */}
       {showHistoryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-3xl w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-500" />
-                <span>Daftar Riwayat Nota Transaksi Hari Ini</span>
-              </h3>
-              <button onClick={() => setShowHistoryModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="space-y-2 max-h-96 overflow-y-auto">
-              {recentTransactions.length === 0 ? (
-                <div className="p-6 text-center text-slate-400 text-xs">
-                  Belum ada riwayat transaksi hari ini.
-                </div>
-              ) : (
-                recentTransactions.map(t => (
-                  <div key={t.id} className="p-3.5 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-white">{t.id} — {t.customer} ({t.phone})</div>
-                      <div className="text-[11px] text-slate-500 font-mono">{t.service} ({t.qty}x) • {t.method} • {t.time}</div>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <button
-                        onClick={() => { setShowHistoryModal(false); setActiveReceiptTrx(t); }}
-                        className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Printer className="w-3.5 h-3.5 text-blue-500" />
-                        <span>Cetak Nota</span>
-                      </button>
-                      <button
-                        onClick={() => handleSendDirectWaReceipt(t)}
-                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>[Kirim WA]</span>
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
+        <RekapTransaksiModal
+          transactions={recentTransactions}
+          onClose={() => setShowHistoryModal(false)}
+          onPrint={t => { setShowHistoryModal(false); setActiveReceiptTrx(t); }}
+          onWa={t => handleSendDirectWaReceipt(t)}
+        />
+      )}
+
+      {/* MODAL: PELUNASAN & PENGAMBILAN */}
+      {showSettleModal && (
+        <PelunasanPengambilanModal
+          transactions={recentTransactions}
+          onClose={() => setShowSettleModal(false)}
+          onSettle={handleSettleTransaction}
+          onPickup={handlePickupItem}
+        />
       )}
 
       {/* MODAL: STATISTIK OPERASIONAL & FINANCIAL OMZET */}

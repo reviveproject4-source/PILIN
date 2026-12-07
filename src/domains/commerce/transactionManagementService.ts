@@ -26,6 +26,8 @@ export interface RegularTransactionItem {
   cancelled_at?: string;
   cancelled_reason?: string;
   cancelled_by?: string;
+  settled_at?: string;
+  settle_method?: 'CASH' | 'QRIS_TRANSFER';
   items?: Array<{
     id: string;
     service: string;
@@ -185,6 +187,24 @@ export class TransactionManagementService {
     const list = this.getRegularTransactions(businessId);
     const updated = [trx, ...list.filter(t => t.id !== trx.id)];
     this.saveRegularTransactions(businessId, updated);
+  }
+
+  /** Catat pelunasan sisa DP dari kasir ke rekap Owner. */
+  static settleRegularTransaction(
+    businessId: string,
+    trxId: string,
+    method: 'CASH' | 'QRIS_TRANSFER',
+    settledAtIso: string
+  ): boolean {
+    const list = this.getRegularTransactions(businessId);
+    if (!list.some(t => t.id === trxId)) return false;
+    this.saveRegularTransactions(
+      businessId,
+      list.map(t => (t.id === trxId
+        ? { ...t, payment_type: 'LUNAS' as const, remaining_amount: 0, settled_at: settledAtIso, settle_method: method }
+        : t))
+    );
+    return true;
   }
 
   static cancelRegularTransaction(
