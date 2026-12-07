@@ -74,22 +74,35 @@ export async function POST(request: Request) {
       if (existingTenant) {
         tenantRecord = existingTenant;
       } else {
-        const { data: createdTenant, error: insertTenantErr } = await supabaseAdmin
-          .from('tenants')
-          .insert({
-            name: businessName,
-            code: cleanCode,
-          })
-          .select()
-          .single();
-
-        if (insertTenantErr) {
-          console.warn('insertTenantErr:', insertTenantErr);
+        // Kode tenant harus unik (constraint tenants_code_key). Bila bentrok, coba ulang dengan akhiran acak.
+        let lastErr: any = null;
+        for (let attempt = 0; attempt < 5 && !tenantRecord; attempt++) {
+          const codeTry = attempt === 0 ? cleanCode : `${cleanCode.slice(0, 8)}${Math.floor(100 + Math.random() * 900)}`;
+          const { data: createdTenant, error: insertTenantErr } = await supabaseAdmin
+            .from('tenants')
+            .insert({
+              name: businessName,
+              code: codeTry,
+            })
+            .select()
+            .single();
+          if (!insertTenantErr && createdTenant) {
+            tenantRecord = createdTenant;
+          } else {
+            lastErr = insertTenantErr;
+            if (insertTenantErr?.code !== '23505') break; // bukan bentrok kode: berhenti
+          }
         }
-        tenantRecord = createdTenant;
+        if (!tenantRecord) {
+          console.error('insertTenantErr:', lastErr);
+          return NextResponse.json({
+            success: false,
+            message: `Gagal membuat tenant di database: ${lastErr?.message || 'kesalahan tidak diketahui'}. ACC dibatalkan; tidak ada data palsu yang dibuat.`,
+          }, { status: 500 });
+        }
       }
 
-      const actualTenantId = tenantRecord?.id || `tenant-${prospectId.slice(0, 8)}`;
+      const actualTenantId = tenantRecord.id as string;
 
       // B. Create or update platform_customers
       let customerId = dbCustomer?.id;

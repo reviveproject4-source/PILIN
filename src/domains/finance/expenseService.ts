@@ -1,3 +1,5 @@
+import { TenantService } from '@/domains/tenant/tenantService';
+
 export interface ExpenseRecord {
   id: string;
   business_id: string;
@@ -18,12 +20,50 @@ export interface ExpenseRecord {
 
 export class ExpenseDomainService {
   private static mockExpenses: ExpenseRecord[] = [];
+  private static loadedKey: string | null = null;
+
+  /** Kunci penyimpanan per usaha (hanya di browser). Di server/tes: null => murni di memori. */
+  private static storageKey(): string | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const biz = TenantService.getOnboardingData()?.businessId;
+      return biz ? `pilin_expenses_${biz}` : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Muat pengeluaran usaha aktif dari penyimpanan (sekali per usaha). */
+  private static ensureLoaded(): void {
+    const key = this.storageKey();
+    if (!key || this.loadedKey === key) return;
+    this.loadedKey = key;
+    try {
+      const raw = window.localStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      this.mockExpenses = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      this.mockExpenses = [];
+    }
+  }
+
+  private static persist(): void {
+    const key = this.storageKey();
+    if (!key) return;
+    try {
+      window.localStorage.setItem(key, JSON.stringify(this.mockExpenses));
+    } catch (err) {
+      console.error('ExpenseDomainService: gagal menyimpan pengeluaran', err);
+    }
+  }
 
   static getExpenses(): ExpenseRecord[] {
+    this.ensureLoaded();
     return [...this.mockExpenses];
   }
 
   static getTotalExpenses(): number {
+    this.ensureLoaded();
     return this.mockExpenses.reduce((sum, e) => {
       if (e.status === 'REJECTED') return sum;
       return sum + e.amount;
@@ -57,13 +97,20 @@ export class ExpenseDomainService {
     created_by?: string;
     created_by_role?: string;
   }): ExpenseRecord {
+    this.ensureLoaded();
     const creator = data.created_by || 'emp-001';
     const role = data.created_by_role || 'CASHIER';
     const tier = this.evaluateApprovalRouting(data.amount, role);
 
     const newExpense: ExpenseRecord = {
       id: `exp-${Date.now()}`,
-      business_id: '00000000-0000-0000-0000-000000000001',
+      business_id: (() => {
+        try {
+          return (typeof window !== 'undefined' && TenantService.getOnboardingData()?.businessId) || '00000000-0000-0000-0000-000000000001';
+        } catch {
+          return '00000000-0000-0000-0000-000000000001';
+        }
+      })(),
       branch_id: '00000000-0000-0000-0000-000000000010',
       category: data.category,
       amount: data.amount,
@@ -77,6 +124,7 @@ export class ExpenseDomainService {
     };
 
     this.mockExpenses.unshift(newExpense);
+    this.persist();
     return newExpense;
   }
 
@@ -84,6 +132,7 @@ export class ExpenseDomainService {
    * GD-01 & GD-19: Approves an expense with strict role authority & SoD assertions
    */
   static approveExpense(expenseId: string, approverRole: string, approverId: string): ExpenseRecord {
+    this.ensureLoaded();
     const roleLower = approverRole.toLowerCase();
     const record = this.mockExpenses.find(e => e.id === expenseId);
     if (!record) {
@@ -111,6 +160,7 @@ export class ExpenseDomainService {
     record.status = 'APPROVED';
     record.approved_by = approverId;
     record.updated_at = new Date().toISOString();
+    this.persist();
 
     return record;
   }
@@ -125,6 +175,7 @@ export class ExpenseDomainService {
       throw new Error('Unauthorized reversal: Manager or Owner required');
     }
 
+    this.ensureLoaded();
     const original = this.mockExpenses.find(e => e.id === originalExpenseId);
     if (!original) {
       throw new Error('Original expense record not found for reversal');
@@ -154,6 +205,7 @@ export class ExpenseDomainService {
     };
 
     this.mockExpenses.unshift(reversalRecord);
+    this.persist();
     return reversalRecord;
   }
 }

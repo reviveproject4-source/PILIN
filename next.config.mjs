@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: {
+    // Cermin data usaha dapat mencapai beberapa MB (batas aman Vercel 4,5 MB).
+    serverActions: { bodySizeLimit: '4mb' },
+  },
   eslint: {
     // Prevent unescaped quote lints from failing production build on Vercel
     ignoreDuringBuilds: true,

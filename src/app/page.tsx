@@ -11,6 +11,7 @@ import { LoginGate } from '@/components/auth/LoginGate';
 import { AccessBlockedScreen } from '@/components/auth/AccessBlockedScreen';
 import { PeopleRepository } from '@/domains/people/peopleRepository';
 import { TenantService } from '@/domains/tenant/tenantService';
+import { logoutAction } from '@/app/actions/authActions';
 
 function MainErpAppContent() {
   const searchParams = useSearchParams();
@@ -86,6 +87,12 @@ function MainErpAppContent() {
   };
 
   const handleLogout = () => {
+    // Cabut sesi di server (tidak menghapus data di perangkat maupun di cloud).
+    void logoutAction()
+      .catch(() => undefined)
+      .finally(() => {
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('pilin:session-changed'));
+      });
     setIsAuthenticated(false);
     setActiveRole(null);
     setActiveUserName('');

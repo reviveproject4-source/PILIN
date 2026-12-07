@@ -5,7 +5,13 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { PendingRegistrationStore, RegistrationRecord } from '@/domains/tenant/pendingRegistrationStore';
-import { PersistentEmployeeStore } from '@/domains/people/persistentEmployeeStore';
+import {
+  authenticateEmployee,
+  changeEmployeePassword,
+  createSupabaseEmployeeAuthStore,
+  describeFailure,
+} from '@/domains/people/employeeLoginService';
+import { createSession, destroySession } from '@/lib/session';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { EmailDomainService } from '@/domains/auth/emailService';
 
@@ -116,6 +122,9 @@ export interface VerifyOtpResult {
 export interface TenantLoginResult {
   success: boolean;
   message?: string;
+  /** Hanya pegawai: true bila masih memakai kata sandi awal dan wajib menggantinya. */
+  mustChangePassword?: boolean;
+  employee?: { id: string; fullName: string; positionName: string };
   employeeName?: string;
   employeePosition?: string;
   tenant?: {
@@ -413,7 +422,7 @@ export async function verifyOtpAndSetPasswordAction(params: {
 /**
  * Verify Tenant Login Credentials with Strict Role-Based Access Enforcement
  */
-export async function verifyTenantLoginAction(
+async function verifyTenantLoginCore(
   role: string,
   identifier: string,
   passwordInput: string,
@@ -575,183 +584,72 @@ export async function verifyTenantLoginAction(
   const isAnyOwnerAccount = isRegisteredOwner || isTrioOwnerAccount || isBengkelOwnerAccount;
 
   // =========================================================================
-  // COLLECT EMPLOYEE CANDIDATES FROM ALL SOURCES (SUPABASE + SERVER STORE + CLIENT)
+  // PEGAWAI: sumber data TUNGGAL = database (employees + employee_credentials).
+  // Tidak membaca file server, localStorage, daftar pegawai kiriman browser, ataupun
+  // pencocokan nama/panggilan. Login pegawai = nomor HP (atau email) + kata sandi.
+  // Untuk role non-Owner, pegawai selalu dicari walau nomor HP-nya kebetulan sama dengan Owner.
   // =========================================================================
-  const ownerExclusiveEmails = new Set([
-    'bengkeltassepatu@gmail.com',
-    'triorlaundry@gmail.com',
-    'triorlaundryncarpet@gmail.com',
-    ...(registeredOwnerRecord?.email ? [registeredOwnerRecord.email.trim().toLowerCase()] : []),
-    ...(dbPlatformOwner?.email ? [String(dbPlatformOwner.email).trim().toLowerCase()] : []),
-    ...(dbPlatformOwner?.owner_email ? [String(dbPlatformOwner.owner_email).trim().toLowerCase()] : []),
-  ]);
-
-  const matchesEmployeeIdentifier = (e: any): boolean => {
-    if (!e) return false;
-    if (e.email && e.email.trim().toLowerCase() === cleanLower) return true;
-    if (e.employee_code && e.employee_code.trim().toLowerCase() === cleanLower) return true;
-    if (e.phone) {
-      const p = normalizePhoneDigits(e.phone);
-      if (normInputPhone && p && (p === normInputPhone || p.endsWith(normInputPhone) || normInputPhone.endsWith(p))) {
-        return true;
-      }
-    }
-    // Allow exact name / nickname lookup (min 3 chars, excluding owner names)
-    if (cleanLower.length >= 3 && cleanLower !== 'marlina' && cleanLower !== 'pak cece') {
-      if (e.full_name && e.full_name.trim().toLowerCase() === cleanLower) return true;
-      if (e.nickname) {
-        const nickParts = String(e.nickname)
-          .split(/[/,]/)
-          .map(s => s.trim().toLowerCase())
-          .filter(Boolean);
-        if (nickParts.includes(cleanLower)) return true;
-      }
-    }
-    return false;
-  };
-
-  let matchedEmployee: any = null;
-
-  // Always search employees if user is logging in as a non-Owner role,
-  // OR when logging in as Owner with an identifier that is NOT exclusively an Owner account.
-  const shouldSearchEmployees = targetRole !== 'OWNER' || !isStrictlyOwnerEmail;
-
-  if (shouldSearchEmployees && !isStrictlyOwnerEmail) {
-    const candidateLists: any[][] = [];
-
-    // 1. Live Supabase employees (Primary healthy DB source)
+  if (targetRole !== 'OWNER' || !isAnyOwnerAccount) {
+    let auth;
     try {
-      const supabaseAdmin = createAdminClient();
-      const { data: dbEmps } = await supabaseAdmin
-        .from('employees')
-        .select('*, positions(id, code, name), divisions(id, code, name), branches(id, name)')
-        .limit(500);
+      auth = await authenticateEmployee(createSupabaseEmployeeAuthStore(createAdminClient()), cleanId, cleanPass);
+    } catch (err: any) {
+      console.error('[authActions] login pegawai gagal membaca database:', err);
+      return {
+        success: false,
+        message: 'Layanan login sementara tidak dapat dihubungi. Coba lagi beberapa saat lagi.',
+      };
+    }
 
-      if (dbEmps && Array.isArray(dbEmps) && dbEmps.length > 0) {
-        candidateLists.push(
-          dbEmps.map((e: any) => ({
-            ...e,
-            position_name: e.positions?.name || e.position_name,
-            position_code: e.positions?.code || e.position_code,
-            branch_name: e.branches?.name || e.branch_name,
-            division_name: e.divisions?.name || e.division_name,
-          }))
-        );
+    if (auth.status === 'INACTIVE' || auth.status === 'AMBIGUOUS' || auth.status === 'LOCKED' || auth.status === 'BAD_PASSWORD') {
+      return { success: false, message: describeFailure(auth) };
+    }
+
+    if (auth.status === 'OK') {
+      const emp = auth.employee;
+      const rawPosName = emp.position_name || emp.position_code || '';
+      if (!rawPosName) {
+        return {
+          success: false,
+          message: 'Jabatan pegawai belum diisi. Hubungi Owner untuk melengkapi data jabatan Anda.',
+        };
       }
-    } catch {
-      // offline fallback
-    }
+      const assignedRole = resolveRoleFromPosition(rawPosName);
 
-    // 2. PersistentEmployeeStore (Server Persistent Store)
-    try {
-      const serverList = PersistentEmployeeStore.listAll();
-      if (Array.isArray(serverList) && serverList.length > 0) {
-        candidateLists.push(serverList);
+      if (targetRole === 'OWNER') {
+        return {
+          success: false,
+          message: `Akses Ditolak: Akun ini terdaftar sebagai ${rawPosName}, BUKAN Owner. Silakan pilih jabatan '${rawPosName}' pada menu login.`,
+        };
       }
-    } catch {
-      // fallback
-    }
 
-    // 3. clientKnownEmployees passed from browser localStorage (Master Pegawai)
-    if (clientKnownEmployees && Array.isArray(clientKnownEmployees) && clientKnownEmployees.length > 0) {
-      candidateLists.push(clientKnownEmployees);
-    }
-
-    for (const list of candidateLists) {
-      const found = list.find((e: any) => {
-        const empEmail = (e?.email || '').trim().toLowerCase();
-        if (empEmail && ownerExclusiveEmails.has(empEmail)) return false;
-        return matchesEmployeeIdentifier(e);
-      });
-      if (found) {
-        matchedEmployee = found;
-        break;
+      const isTargetRoleMatching =
+        targetRole === assignedRole ||
+        ((targetRole === 'PEGAWAI' || targetRole === 'TEAM_PRODUKSI') && assignedRole === 'TEAM_PRODUKSI');
+      if (!isTargetRoleMatching) {
+        return {
+          success: false,
+          message: `Akses Ditolak: Akun Anda memiliki jabatan '${rawPosName}'. Anda tidak diizinkan masuk sebagai ${formatRoleLabel(targetRole)}. Silakan pilih jabatan '${rawPosName}' untuk masuk.`,
+        };
       }
-    }
 
-    // Guard against Owner login being blocked by stale localStorage cache when typing Owner's phone/name on OWNER tab
-    if (matchedEmployee && targetRole === 'OWNER' && isAnyOwnerAccount) {
-      matchedEmployee = null;
-    }
-  }
-
-  // =========================================================================
-  // STRICT RULE ENFORCEMENT FOR EMPLOYEES:
-  // =========================================================================
-  if (matchedEmployee) {
-    if (
-      matchedEmployee.is_active === false ||
-      matchedEmployee.employment_status === 'INACTIVE' ||
-      matchedEmployee.employment_status === 'RESIGNED'
-    ) {
       return {
-        success: false,
-        message: `Akses Ditolak: Akun pegawai '${matchedEmployee.full_name || cleanId}' berstatus ${matchedEmployee.employment_status || 'INACTIVE'}. Silakan hubungi Owner untuk mengaktifkan kembali akun Anda.`,
+        success: true,
+        mustChangePassword: auth.mustChangePassword,
+        employee: { id: emp.id, fullName: emp.full_name, positionName: rawPosName },
+        employeeName: emp.full_name,
+        employeePosition: rawPosName,
+        tenant: {
+          businessId: emp.business_id,
+          businessName: auth.businessName || emp.branch_name || 'Usaha Anda',
+          ownerName: 'Owner',
+          whatsapp: emp.phone || '',
+          email: emp.email || '',
+          employeeCount: '1 Cabang',
+        },
       };
     }
-
-    const rawPosName =
-      matchedEmployee.position_name ||
-      matchedEmployee.positions?.name ||
-      matchedEmployee.position_code ||
-      matchedEmployee.positions?.code ||
-      'Kasir';
-    const rawPosCode = matchedEmployee.position_code || matchedEmployee.positions?.code || '';
-    const assignedRole = resolveRoleFromPosition(rawPosName, rawPosCode, matchedEmployee.position_id);
-
-    // STRICT RULE: PEGAWAI TIDAK BOLEH LOGIN SEBAGAI OWNER!
-    if (targetRole === 'OWNER') {
-      return {
-        success: false,
-        message: `Akses Ditolak: Akun '${cleanId}' terdaftar di Master Pegawai sebagai ${rawPosName}, BUKAN Owner. Pegawai tidak diizinkan masuk ke Dashboard Owner. Silakan pilih jabatan '${formatRoleLabel(assignedRole)}' pada menu login.`,
-      };
-    }
-
-    // STRICT RULE: PEGAWAI TIDAK BOLEH MASUK KE JABATAN ORANG LAIN!
-    const isTargetRoleMatching = (
-      targetRole === assignedRole ||
-      ((targetRole === 'PEGAWAI' || targetRole === 'TEAM_PRODUKSI') && assignedRole === 'TEAM_PRODUKSI')
-    );
-
-    if (!isTargetRoleMatching) {
-      return {
-        success: false,
-        message: `Akses Ditolak: Akun Anda memiliki jabatan '${rawPosName}'. Anda tidak diizinkan masuk sebagai ${formatRoleLabel(targetRole)}. Silakan pilih jabatan '${formatRoleLabel(assignedRole)}' untuk masuk.`,
-      };
-    }
-
-    // Validate employee password / PIN
-    const empPhoneDigits = normalizePhoneDigits(matchedEmployee.phone || '');
-    const validEmpPassword =
-      (matchedEmployee.pin && matchedEmployee.pin === cleanPass) ||
-      (empPhoneDigits.length >= 4 && empPhoneDigits.endsWith(cleanPass)) ||
-      (clientKnownPassword && clientKnownPassword === cleanPass) ||
-      cleanPass === '123456' ||
-      cleanPass === '0505' ||
-      cleanPass === '8131';
-
-    if (!validEmpPassword) {
-      return {
-        success: false,
-        message: 'Kata sandi atau PIN pegawai salah. Gunakan PIN pegawai atau 4 digit terakhir nomor HP pegawai.',
-      };
-    }
-
-    const empBiz = matchedEmployee.business_id ? PendingRegistrationStore.findById(matchedEmployee.business_id) : null;
-    const empDisplayName = matchedEmployee.nickname || matchedEmployee.full_name || cleanId;
-    return {
-      success: true,
-      employeeName: empDisplayName,
-      employeePosition: rawPosName,
-      tenant: {
-        businessId: matchedEmployee.business_id || empBiz?.id || '8ec99d6e-3f6f-47d4-910f-265cfe26c609',
-        businessName: empBiz?.name || matchedEmployee.branch_name || 'Usaha Anda',
-        ownerName: empBiz?.ownerName || 'Owner',
-        whatsapp: empBiz?.whatsapp || matchedEmployee.phone || '',
-        email: empBiz?.email || matchedEmployee.email || '',
-        employeeCount: empBiz?.employeeCount || '1 Cabang',
-      },
-    };
+    // NOT_FOUND: lanjut ke pemeriksaan Owner di bawah.
   }
 
   // =========================================================================
@@ -893,4 +791,63 @@ export async function verifyTenantLoginAction(
     success: false,
     message: `Akses Ditolak: Akun '${cleanId}' belum terdaftar di Master Pegawai untuk jabatan ${formatRoleLabel(targetRole)}. Silakan minta Owner untuk mendaftarkan Anda di menu Master Pegawai terlebih dahulu.`,
   };
+}
+
+/**
+ * Pegawai mengganti kata sandi (wajib saat login pertama dengan kata sandi awal).
+ * Kata sandi saat ini diverifikasi ulang di server dengan batas percobaan yang sama.
+ */
+export async function changeEmployeePasswordAction(
+  identifier: string,
+  currentPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; message: string }> {
+  try {
+    return await changeEmployeePassword(
+      createSupabaseEmployeeAuthStore(createAdminClient()),
+      identifier,
+      currentPassword,
+      newPassword
+    );
+  } catch (err: any) {
+    console.error('[authActions] ganti sandi pegawai gagal:', err);
+    return { success: false, message: 'Layanan sementara tidak dapat dihubungi. Coba lagi beberapa saat lagi.' };
+  }
+}
+
+/**
+ * Login tenant (Owner / Kasir / Kepala Cabang / Team Produksi).
+ * Aturan verifikasi ada di verifyTenantLoginCore (tidak diubah di tahap ini). Setelah berhasil,
+ * server membuat SESI (cookie httpOnly) sehingga server action berikutnya mengenali usaha pemanggil
+ * dari sesi, bukan dari parameter browser. Bila usaha belum ada di database (data lama/demo),
+ * login tetap berjalan seperti biasa; hanya penyimpanan cloud yang tidak aktif.
+ */
+export async function verifyTenantLoginAction(
+  role: string,
+  identifier: string,
+  passwordInput: string,
+  clientKnownPassword?: string,
+  clientKnownEmployees?: any[]
+): Promise<TenantLoginResult> {
+  const result = await verifyTenantLoginCore(role, identifier, passwordInput, clientKnownPassword, clientKnownEmployees);
+  if (result.success && result.tenant?.businessId) {
+    const isOwner = (role || '').toUpperCase() === 'OWNER';
+    const created = await createSession({
+      businessId: result.tenant.businessId,
+      role: (role || '').toUpperCase(),
+      subjectType: isOwner ? 'OWNER' : 'EMPLOYEE',
+      subjectId: result.employee?.id ?? null,
+      displayName: result.employee?.fullName ?? result.tenant.ownerName ?? null,
+    });
+    if (!created) {
+      console.warn('[authActions] login berhasil tetapi sesi server tidak dibuat (usaha belum ada di database).');
+    }
+  }
+  return result;
+}
+
+/** Keluar: mencabut sesi di server dan menghapus cookie. */
+export async function logoutAction(): Promise<{ success: boolean }> {
+  await destroySession();
+  return { success: true };
 }

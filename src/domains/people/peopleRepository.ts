@@ -371,8 +371,6 @@ export class PeopleRepository {
   // ==================== EMPLOYEES ====================
 
   static async listEmployees(business_id: string, filters?: { branch_id?: string; division_id?: string; status?: string }): Promise<Employee[]> {
-    const stored = this.getStoredData<Employee[]>(`pilin_employees_${business_id}`, []);
-
     const applyFilters = (list: Employee[]) =>
       list.filter(e => {
         if (filters?.branch_id && filters.branch_id !== 'ALL' && e.branch_id !== filters.branch_id) return false;
@@ -381,120 +379,31 @@ export class PeopleRepository {
         return true;
       });
 
-    // Always try syncing live employees (Supabase + PersistentEmployeeStore) when not in demo mode
-    if (business_id !== 'demo' && business_id !== 'demo-tenant') {
-      try {
-        const serverEmps = await getLiveEmployeesAction(business_id);
-        if (serverEmps && serverEmps.length > 0) {
-          const merged: Employee[] = [...serverEmps];
-          for (const localEmp of stored) {
-            const exists = merged.some(
-              s =>
-                s.id === localEmp.id ||
-                (s.employee_code && localEmp.employee_code && s.employee_code.toUpperCase() === localEmp.employee_code.toUpperCase())
-            );
-            if (!exists) {
-              merged.push(localEmp);
-            }
-          }
-          this.setStoredData(`pilin_employees_${business_id}`, merged);
-          return applyFilters(merged);
-        }
-      } catch {
-        // Fallback to client / localStorage below
-      }
-    }
-
-    if (stored.length > 0) {
-      return applyFilters(stored);
-    }
-
-    // Try fetching directly from Supabase client if server action failed
+    // Sumber kebenaran = database (lewat server action). Pegawai yang hanya ada di cache browser
+    // TIDAK ditampilkan sebagai pegawai sah. localStorage hanya cadangan bila server tidak terjangkau.
     try {
-      const supabase = createClient();
-      const { data: emps, error } = await supabase
-        .from('employees')
-        .select('*, positions(id, code, name), divisions(id, code, name), branches(id, name)')
-        .eq('business_id', business_id);
-
-      if (!error && emps && emps.length > 0) {
-        const mapped: Employee[] = emps.map((e: any) => ({
-          id: e.id,
-          business_id: e.business_id,
-          auth_user_id: e.auth_user_id || null,
-          employee_code: e.employee_code,
-          full_name: e.full_name,
-          nickname: e.nickname || null,
-          phone: e.phone || null,
-          email: e.email || null,
-          photo_url: e.photo_url || null,
-          birth_date: e.birth_date || null,
-          address: e.address || null,
-          join_date: e.join_date || (e.created_at ? e.created_at.split('T')[0] : '2026-08-01'),
-          employment_status: e.employment_status || 'ACTIVE',
-          branch_id: e.branch_id || null,
-          branch_name: e.branches?.name || 'Cabang Utama Bengkel Tas Sepatu',
-          division_id: e.division_id || null,
-          division_name: e.divisions?.name || 'Operasional Kasir',
-          position_id: e.position_id || null,
-          position_name: e.positions?.name || 'Kasir',
-          supervisor_id: e.supervisor_id || null,
-          supervisor_name: '-',
-          base_salary: null,
-          incentive_rate: null,
-          is_active: e.is_active ?? true,
-          created_at: e.created_at || new Date().toISOString(),
-          updated_at: e.updated_at || new Date().toISOString(),
-        }));
-
-        this.setStoredData(`pilin_employees_${business_id}`, mapped);
-        return applyFilters(mapped);
+      const res = await getLiveEmployeesAction(business_id);
+      if (res.success) {
+        const mapped = res.employees as Employee[];
+        // Pertahankan data gaji lokal (kolom gaji belum ada di database) berdasarkan kode pegawai.
+        const cached = this.getStoredData<Employee[]>(`pilin_employees_${business_id}`, []);
+        const merged = mapped.map(e => {
+          const local = cached.find(c => c.employee_code === e.employee_code);
+          return {
+            ...e,
+            base_salary: local?.base_salary ?? null,
+            incentive_rate: local?.incentive_rate ?? null,
+          } as Employee;
+        });
+        this.setStoredData(`pilin_employees_${business_id}`, merged);
+        return applyFilters(merged);
       }
-    } catch {
-      // Fallback
+      console.warn('[PeopleRepository] Server menolak daftar pegawai:', res.message);
+    } catch (e) {
+      console.warn('[PeopleRepository] Gagal menghubungi server untuk daftar pegawai:', e);
     }
 
-    if (business_id === '8ec99d6e-3f6f-47d4-910f-265cfe26c609' || business_id === 'tenant-001') {
-      // This seed only runs when PersistentEmployeeStore is also empty.
-      // Once updateEmployee() persists edits via updateLiveEmployeeAction(),
-      // getLiveEmployeesAction() above will return the updated data and we won't reach here.
-      const defaultLiveKasir: Employee[] = [
-        {
-          id: 'emp-kasir-salonspokat',
-          business_id,
-          employee_code: 'KASIR-SPOKAT',
-          full_name: 'Kasir Salon Spokat',
-          nickname: 'Kasir Spokat',
-          phone: '081280320999',
-          email: 'salonspokat@gmail.com',
-          employment_status: 'ACTIVE',
-          branch_name: 'Cabang Utama Bengkel Tas Sepatu',
-          division_name: 'Operasional Kasir',
-          position_name: 'Kasir',
-          is_active: true,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }
-      ];
-      this.setStoredData(`pilin_employees_${business_id}`, defaultLiveKasir);
-      // Persist seed to server store so future reloads don't re-seed
-      createLiveEmployeeAction({
-        id: 'emp-kasir-salonspokat',
-        business_id,
-        employee_code: 'KASIR-SPOKAT',
-        full_name: 'Kasir Salon Spokat',
-        nickname: 'Kasir Spokat',
-        phone: '081280320999',
-        email: 'salonspokat@gmail.com',
-        employment_status: 'ACTIVE',
-        branch_name: 'Cabang Utama Bengkel Tas Sepatu',
-        division_name: 'Operasional Kasir',
-        position_name: 'Kasir',
-      }).catch(() => { /* non-critical */ });
-      return defaultLiveKasir;
-    }
-
-    return [];
+    return applyFilters(this.getStoredData<Employee[]>(`pilin_employees_${business_id}`, []));
   }
 
   private static listEmployeesMock(business_id: string): Employee[] {
@@ -580,6 +489,27 @@ export class PeopleRepository {
     const posObj = positions.find(p => p.id === dto.position_id);
     const superObj = employees.find(e => e.id === dto.supervisor_id);
 
+    // SIMPAN KE DATABASE DULU. Bila gagal, lempar error agar tampil di layar (tidak ada lagi "sukses palsu").
+    const serverRes = await createLiveEmployeeAction({
+      business_id: dto.business_id,
+      employee_code: formattedCode,
+      full_name: dto.full_name,
+      nickname: dto.nickname,
+      phone: dto.phone,
+      email: dto.email,
+      address: dto.address,
+      join_date: dto.join_date,
+      employment_status: dto.employment_status,
+      branch_name: branchObj?.name,
+      division_name: divObj?.name,
+      position_name: posObj?.name,
+      supervisor_id: dto.supervisor_id,
+    });
+    if (!serverRes.success || !serverRes.employee) {
+      throw new Error(serverRes.message || 'Gagal menyimpan pegawai ke database.');
+    }
+    const savedEmp = serverRes.employee as Employee;
+
     if (existingCodeIdx >= 0) {
       // Update existing record instead of creating duplicate
       const existing = current[existingCodeIdx];
@@ -602,31 +532,20 @@ export class PeopleRepository {
         incentive_rate: dto.incentive_rate !== undefined ? dto.incentive_rate : existing.incentive_rate,
         updated_at: new Date().toISOString(),
       };
-      current[existingCodeIdx] = updatedEmp;
+      const syncedEmp: Employee = {
+        ...updatedEmp,
+        id: savedEmp.id,
+        branch_id: savedEmp.branch_id ?? null,
+        branch_name: savedEmp.branch_name,
+        division_id: savedEmp.division_id ?? null,
+        division_name: savedEmp.division_name,
+        position_id: savedEmp.position_id ?? null,
+        position_name: savedEmp.position_name,
+      };
+      current[existingCodeIdx] = syncedEmp;
       this.mockEmployees = current;
       this.setStoredData(`pilin_employees_${dto.business_id}`, current);
-      try {
-        createLiveEmployeeAction({
-          id: updatedEmp.id,
-          business_id: updatedEmp.business_id,
-          employee_code: updatedEmp.employee_code,
-          full_name: updatedEmp.full_name,
-          nickname: updatedEmp.nickname,
-          phone: updatedEmp.phone,
-          email: updatedEmp.email,
-          branch_id: updatedEmp.branch_id,
-          branch_name: updatedEmp.branch_name,
-          division_id: updatedEmp.division_id,
-          division_name: updatedEmp.division_name,
-          position_id: updatedEmp.position_id,
-          position_name: updatedEmp.position_name,
-          supervisor_id: updatedEmp.supervisor_id,
-          employment_status: updatedEmp.employment_status,
-          base_salary: updatedEmp.base_salary !== null ? updatedEmp.base_salary : undefined,
-          incentive_rate: updatedEmp.incentive_rate !== null ? updatedEmp.incentive_rate : undefined,
-        }).catch(() => {});
-      } catch {}
-      return updatedEmp;
+      return syncedEmp;
     }
 
     const newEmp: Employee = {
@@ -658,31 +577,22 @@ export class PeopleRepository {
       updated_at: new Date().toISOString(),
     };
 
-    const updated = [newEmp, ...current];
+    const syncedNew: Employee = {
+      ...newEmp,
+      id: savedEmp.id,
+      branch_id: savedEmp.branch_id ?? null,
+      branch_name: savedEmp.branch_name,
+      division_id: savedEmp.division_id ?? null,
+      division_name: savedEmp.division_name,
+      position_id: savedEmp.position_id ?? null,
+      position_name: savedEmp.position_name,
+      created_at: savedEmp.created_at || newEmp.created_at,
+      updated_at: savedEmp.updated_at || newEmp.updated_at,
+    };
+    const updated = [syncedNew, ...current];
     this.mockEmployees = updated;
     this.setStoredData(`pilin_employees_${dto.business_id}`, updated);
-    try {
-      createLiveEmployeeAction({
-        id: newEmp.id,
-        business_id: newEmp.business_id,
-        employee_code: newEmp.employee_code,
-        full_name: newEmp.full_name,
-        nickname: newEmp.nickname,
-        phone: newEmp.phone,
-        email: newEmp.email,
-        branch_id: newEmp.branch_id,
-        branch_name: newEmp.branch_name,
-        division_id: newEmp.division_id,
-        division_name: newEmp.division_name,
-        position_id: newEmp.position_id,
-        position_name: newEmp.position_name,
-        supervisor_id: newEmp.supervisor_id,
-        employment_status: newEmp.employment_status,
-        base_salary: newEmp.base_salary !== null ? newEmp.base_salary : undefined,
-        incentive_rate: newEmp.incentive_rate !== null ? newEmp.incentive_rate : undefined,
-      }).catch(() => {});
-    } catch {}
-    return newEmp;
+    return syncedNew;
   }
 
   static async updateEmployee(id: string, dto: UpdateEmployeeDTO): Promise<Employee | null> {
@@ -733,29 +643,56 @@ export class PeopleRepository {
       updated_at: new Date().toISOString(),
     };
 
+    // SIMPAN KE DATABASE DULU; bila gagal, lempar error ke layar.
+    const serverRes = await updateLiveEmployeeAction(existing.id, {
+      business_id: existing.business_id,
+      employee_code: existing.employee_code,
+      full_name: updated.full_name,
+      nickname: updated.nickname,
+      phone: updated.phone,
+      email: updated.email,
+      address: updated.address,
+      join_date: updated.join_date,
+      employment_status: updated.employment_status,
+      supervisor_id: updated.supervisor_id,
+      branch_name: updated.branch_name,
+      division_name: updated.division_name,
+      position_name: updated.position_name,
+    });
+    if (!serverRes.success) {
+      throw new Error(serverRes.message || 'Gagal memperbarui pegawai di database.');
+    }
+    const savedEmp = serverRes.employee as Employee | undefined;
+    if (savedEmp) {
+      updated.id = savedEmp.id;
+      updated.branch_id = savedEmp.branch_id ?? null;
+      updated.branch_name = savedEmp.branch_name;
+      updated.division_id = savedEmp.division_id ?? null;
+      updated.division_name = savedEmp.division_name;
+      updated.position_id = savedEmp.position_id ?? null;
+      updated.position_name = savedEmp.position_name;
+    }
+
     current[idx] = updated;
     this.mockEmployees = current;
     this.setStoredData(`pilin_employees_${existing.business_id}`, current);
-
-    // Persist to server file store so changes survive page reload & incognito
-    try {
-      await updateLiveEmployeeAction(id, { ...dto, business_id: existing.business_id });
-    } catch (e) {
-      console.warn('[PeopleRepository] Failed to persist employee update to server store:', e);
-    }
 
     return updated;
   }
 
   static async deleteEmployee(id: string, business_id: string): Promise<boolean> {
+    // Database melarang hapus fisik data pegawai; yang dilakukan adalah menonaktifkan (INACTIVE).
     const current = await this.listEmployees(business_id);
     const target = current.find(e => e.id === id);
+    if (target) {
+      const res = await deleteLiveEmployeeAction(target.id, business_id, target.employee_code);
+      if (!res.success) {
+        throw new Error(res.message || 'Gagal menonaktifkan pegawai di database.');
+      }
+    }
     const updated = current.filter(e => e.id !== id);
     this.mockEmployees = updated;
     this.setStoredData(`pilin_employees_${business_id}`, updated);
-    try {
-      await deleteLiveEmployeeAction(id, business_id, target?.employee_code);
-    } catch {}
     return true;
   }
 

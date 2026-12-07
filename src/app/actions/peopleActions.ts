@@ -1,8 +1,18 @@
 'use server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
-import { PersistentEmployeeStore } from '@/domains/people/persistentEmployeeStore';
-import { Employee } from '@/domains/people/people.types';
+import { getSession } from '@/lib/session';
+import { isValidLoginPhone, normalizePhoneLogin, canonicalPhone } from '@/domains/people/employeeCredentials';
+import {
+  createSupabaseEmployeeAuthStore,
+  resetEmployeePassword,
+} from '@/domains/people/employeeLoginService';
+
+/**
+ * Data pegawai: SATU sumber kebenaran = database Supabase.
+ * Tidak ada lagi file JSON server / penyimpanan sementara sebagai sumber data.
+ * Setiap kegagalan database dikembalikan apa adanya ke pemanggil (tidak ditelan).
+ */
 
 export interface EmployeeDTO {
   id?: string;
@@ -12,6 +22,8 @@ export interface EmployeeDTO {
   nickname?: string | null;
   phone?: string | null;
   email?: string | null;
+  address?: string | null;
+  join_date?: string | null;
   employment_status?: 'ACTIVE' | 'INACTIVE' | 'RESIGNED';
   branch_id?: string | null;
   branch_name?: string | null;
@@ -24,376 +36,514 @@ export interface EmployeeDTO {
   incentive_rate?: number;
 }
 
-const DEFAULT_TENANT_UUID = '8ec99d6e-3f6f-47d4-910f-265cfe26c609';
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isValidUuid(val?: string | null): val is string {
-  return Boolean(val && UUID_REGEX.test(val.trim()));
+export interface EmployeeActionResult {
+  success: boolean;
+  employee?: any;
+  message?: string;
 }
 
-function resolveSupabaseBusinessId(businessId?: string | null): string {
-  if (isValidUuid(businessId)) return businessId.trim();
-  return DEFAULT_TENANT_UUID;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
+
+const EMPLOYEE_SELECT =
+  '*, positions(id, code, name), divisions(id, code, name), branches(id, name)';
+
+/**
+ * Isolasi tenant: usaha SELALU berasal dari sesi server, bukan dari parameter yang dikirim browser.
+ * Parameter businessId dari klien diabaikan sepenuhnya.
+ */
+const MANAGE_ROLES = ['OWNER', 'KEPALA_CABANG'];
+async function sessionBusiness(
+  allowed?: string[]
+): Promise<{ ok: true; businessId: string } | { ok: false; message: string }> {
+  const s = await getSession();
+  if (!s) return { ok: false, message: 'Sesi login berakhir atau tidak ditemukan. Silakan login ulang.' };
+  if (allowed && !allowed.includes(s.role)) {
+    return { ok: false, message: 'Peran Anda tidak diizinkan melakukan tindakan ini.' };
+  }
+  return { ok: true, businessId: s.businessId };
 }
 
-async function resolveSupabaseRefs(
-  supabase: ReturnType<typeof createAdminClient>,
-  sbBusinessId: string,
-  dto: Partial<EmployeeDTO>
-): Promise<{ branchId: string | null; divisionId: string | null; positionId: string | null }> {
-  let branchId: string | null = isValidUuid(dto.branch_id) ? dto.branch_id : null;
-  let divisionId: string | null = isValidUuid(dto.division_id) ? dto.division_id : null;
-  let positionId: string | null = isValidUuid(dto.position_id) ? dto.position_id : null;
+function one<T>(v: T | T[] | null | undefined): T | null {
+  if (Array.isArray(v)) return v[0] ?? null;
+  return v ?? null;
+}
 
-  // 1. Resolve Branch UUID
-  if (!branchId) {
-    try {
-      const { data: branches } = await supabase
+function mapDbEmployee(e: any) {
+  const pos: any = one(e.positions);
+  const div: any = one(e.divisions);
+  const br: any = one(e.branches);
+  return {
+    id: e.id,
+    business_id: e.business_id,
+    auth_user_id: e.auth_user_id ?? null,
+    employee_code: e.employee_code,
+    full_name: e.full_name,
+    nickname: e.nickname ?? null,
+    phone: e.phone ?? null,
+    email: e.email ?? null,
+    photo_url: e.photo_url ?? null,
+    birth_date: e.birth_date ?? null,
+    address: e.address ?? null,
+    join_date: e.join_date ?? null,
+    employment_status: e.employment_status,
+    branch_id: e.branch_id ?? null,
+    branch_name: br?.name ?? '-',
+    division_id: e.division_id ?? null,
+    division_name: div?.name ?? '-',
+    position_id: e.position_id ?? null,
+    position_name: pos?.name ?? '-',
+    supervisor_id: e.supervisor_id ?? null,
+    is_active: e.is_active,
+    created_at: e.created_at,
+    updated_at: e.updated_at,
+  };
+}
+
+function friendlyDbError(err: { code?: string; message?: string } | null | undefined): string {
+  if (!err) return 'Gagal menyimpan ke database.';
+  if (err.code === '23503') {
+    return 'Usaha ini belum terdaftar di database. Minta Super Admin menyelesaikan persetujuan (ACC) usaha terlebih dahulu.';
+  }
+  if (err.code === '23505') {
+    return 'Data bentrok dengan pegawai lain (kode pegawai atau nomor HP sudah dipakai).';
+  }
+  return `Gagal menyimpan ke database: ${err.message || 'kesalahan tidak diketahui'}`;
+}
+
+function codeFromName(prefix: string, name: string): string {
+  const base = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'X';
+  return `${prefix}-${base}`;
+}
+
+type Db = ReturnType<typeof createAdminClient>;
+
+/** Cari (atau buat) cabang, divisi, jabatan berdasarkan NAMA di usaha ini -> UUID asli. */
+async function resolveMasters(
+  db: Db,
+  businessId: string,
+  names: { branch?: string | null; division?: string | null; position?: string | null }
+): Promise<{ branch_id: string | null; division_id: string | null; position_id: string | null; error?: string }> {
+  let branch_id: string | null = null;
+  let division_id: string | null = null;
+  let position_id: string | null = null;
+
+  const branchName = (names.branch || '').trim();
+  if (branchName && branchName !== '-') {
+    const { data: found, error } = await db
+      .from('branches')
+      .select('id')
+      .eq('business_id', businessId)
+      .ilike('name', branchName)
+      .limit(1);
+    if (error) return { branch_id, division_id, position_id, error: friendlyDbError(error) };
+    if (found && found[0]) {
+      branch_id = found[0].id;
+    } else {
+      const { data: created, error: insErr } = await db
         .from('branches')
-        .select('id, name')
-        .eq('business_id', sbBusinessId);
-
-      const targetName = (dto.branch_name || '').trim().toLowerCase();
-      const matched = branches?.find(b => targetName && b.name?.toLowerCase() === targetName) || branches?.[0];
-      if (matched) {
-        branchId = matched.id;
-      } else if (dto.branch_name && dto.branch_name !== '-') {
-        const { data: created } = await supabase
-          .from('branches')
-          .insert({ business_id: sbBusinessId, name: dto.branch_name.trim(), is_active: true })
-          .select('id')
-          .single();
-        if (created?.id) branchId = created.id;
-      }
-    } catch {
-      // non-blocking
+        .insert({ business_id: businessId, name: branchName })
+        .select('id')
+        .single();
+      if (insErr) return { branch_id, division_id, position_id, error: friendlyDbError(insErr) };
+      branch_id = created.id;
     }
   }
 
-  // 2. Resolve Division UUID
-  if (!divisionId) {
-    try {
-      const { data: divisions } = await supabase
+  const divisionName = (names.division || '').trim();
+  if (divisionName && divisionName !== '-') {
+    const { data: found, error } = await db
+      .from('divisions')
+      .select('id')
+      .eq('business_id', businessId)
+      .ilike('name', divisionName)
+      .limit(1);
+    if (error) return { branch_id, division_id, position_id, error: friendlyDbError(error) };
+    if (found && found[0]) {
+      division_id = found[0].id;
+    } else {
+      let code = codeFromName('DIV', divisionName);
+      let { data: created, error: insErr } = await db
         .from('divisions')
-        .select('id, code, name')
-        .eq('business_id', sbBusinessId);
-
-      const targetName = (dto.division_name || '').trim().toLowerCase();
-      const matched = divisions?.find(d =>
-        targetName && (d.name?.toLowerCase() === targetName || d.code?.toLowerCase() === targetName)
-      ) || divisions?.[0];
-
-      if (matched) {
-        divisionId = matched.id;
-      } else {
-        const divName = (dto.division_name && dto.division_name !== '-') ? dto.division_name.trim() : 'Operasional & Layanan';
-        const divCode = divName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'OPS';
-        const { data: created } = await supabase
+        .insert({ business_id: businessId, code, name: divisionName })
+        .select('id')
+        .single();
+      if (insErr && insErr.code === '23505') {
+        code = `${code}-${Math.floor(100 + Math.random() * 900)}`;
+        ({ data: created, error: insErr } = await db
           .from('divisions')
-          .insert({ business_id: sbBusinessId, code: `${divCode}-${Date.now().toString().slice(-3)}`, name: divName, is_active: true })
+          .insert({ business_id: businessId, code, name: divisionName })
           .select('id')
-          .single();
-        if (created?.id) divisionId = created.id;
+          .single());
       }
-    } catch {
-      // non-blocking
+      if (insErr || !created) return { branch_id, division_id, position_id, error: friendlyDbError(insErr) };
+      division_id = created.id;
     }
   }
 
-  // 3. Resolve Position UUID
-  if (!positionId) {
-    try {
-      const { data: positions } = await supabase
-        .from('positions')
-        .select('id, code, name')
-        .eq('business_id', sbBusinessId);
-
-      const targetName = (dto.position_name || '').trim().toLowerCase();
-      const matched = positions?.find(p =>
-        targetName && (p.name?.toLowerCase() === targetName || p.code?.toLowerCase() === targetName)
-      );
-
-      if (matched) {
-        positionId = matched.id;
-      } else if (divisionId) {
-        const posName = (dto.position_name && dto.position_name !== '-' && !dto.position_name.startsWith('pos-'))
-          ? dto.position_name.trim()
-          : 'Kasir';
-        const lowerPos = posName.toLowerCase();
-        const derivedCode = lowerPos.includes('kepala') || lowerPos.includes('manager')
-          ? 'KC'
-          : (lowerPos.includes('produksi') || lowerPos.includes('teknisi') || lowerPos.includes('pegawai')
-            ? 'PROD'
-            : (lowerPos.includes('kasir') ? 'KASIR' : posName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'STAFF'));
-
-        const byCode = positions?.find(p => p.code?.toUpperCase() === derivedCode);
-        if (byCode && lowerPos === byCode.name?.toLowerCase()) {
-          positionId = byCode.id;
+  const positionName = (names.position || '').trim();
+  if (positionName && positionName !== '-') {
+    const { data: found, error } = await db
+      .from('positions')
+      .select('id, division_id')
+      .eq('business_id', businessId)
+      .ilike('name', positionName)
+      .limit(1);
+    if (error) return { branch_id, division_id, position_id, error: friendlyDbError(error) };
+    if (found && found[0]) {
+      position_id = found[0].id;
+      // Trigger database mewajibkan divisi pegawai konsisten dengan divisi jabatan.
+      division_id = found[0].division_id;
+    } else {
+      if (!division_id) {
+        // Jabatan wajib punya divisi: pakai divisi umum usaha ini.
+        const { data: gen, error: genErr } = await db
+          .from('divisions')
+          .select('id')
+          .eq('business_id', businessId)
+          .limit(1);
+        if (genErr) return { branch_id, division_id, position_id, error: friendlyDbError(genErr) };
+        if (gen && gen[0]) {
+          division_id = gen[0].id;
         } else {
-          const { data: created } = await supabase
-            .from('positions')
-            .insert({
-              business_id: sbBusinessId,
-              division_id: divisionId,
-              code: `${derivedCode}-${Date.now().toString().slice(-3)}`,
-              name: posName,
-              level: derivedCode === 'KC' ? 'Managerial' : 'Staff',
-              is_active: true,
-            })
+          const { data: createdDiv, error: divErr } = await db
+            .from('divisions')
+            .insert({ business_id: businessId, code: 'DIV-UMUM', name: 'Umum' })
             .select('id')
             .single();
-          if (created?.id) positionId = created.id;
+          if (divErr || !createdDiv) return { branch_id, division_id, position_id, error: friendlyDbError(divErr) };
+          division_id = createdDiv.id;
         }
       }
-    } catch {
-      // non-blocking
+      let code = codeFromName('POS', positionName);
+      let { data: created, error: insErr } = await db
+        .from('positions')
+        .insert({ business_id: businessId, division_id, code, name: positionName })
+        .select('id')
+        .single();
+      if (insErr && insErr.code === '23505') {
+        code = `${code}-${Math.floor(100 + Math.random() * 900)}`;
+        ({ data: created, error: insErr } = await db
+          .from('positions')
+          .insert({ business_id: businessId, division_id, code, name: positionName })
+          .select('id')
+          .single());
+      }
+      if (insErr || !created) return { branch_id, division_id, position_id, error: friendlyDbError(insErr) };
+      position_id = created.id;
     }
   }
 
-  return { branchId, divisionId, positionId };
+  return { branch_id, division_id, position_id };
 }
 
-export async function getLiveEmployeesAction(businessId: string): Promise<any[]> {
-  const sbBusinessId = resolveSupabaseBusinessId(businessId);
-  const localList = PersistentEmployeeStore.listByBusinessId(businessId);
-  const fallbackList = businessId !== sbBusinessId
-    ? [...localList, ...PersistentEmployeeStore.listByBusinessId(sbBusinessId)]
-    : localList;
-
+export async function getLiveEmployeesAction(
+  businessId: string
+): Promise<{ success: boolean; employees: any[]; message?: string }> {
+  const guard = await sessionBusiness();
+  if (!guard.ok) return { success: false, employees: [], message: guard.message };
+  businessId = guard.businessId;
+  if (!isUuid(businessId)) {
+    return { success: false, employees: [], message: 'ID usaha belum berupa UUID database.' };
+  }
   try {
-    const supabase = createAdminClient();
-    const { data: emps, error } = await supabase
+    const db = createAdminClient();
+    const { data, error } = await db
       .from('employees')
-      .select('*, positions(id, code, name), divisions(id, code, name), branches(id, name)')
-      .eq('business_id', sbBusinessId);
-
-    if (!error && emps && emps.length > 0) {
-      const dbMapped: any[] = emps.map((e: any) => ({
-        id: e.id,
-        business_id: e.business_id,
-        employee_code: e.employee_code,
-        full_name: e.full_name,
-        nickname: e.nickname,
-        phone: e.phone,
-        email: e.email,
-        employment_status: e.employment_status,
-        branch_id: e.branch_id,
-        branch_name: e.branches?.name || 'Cabang Utama',
-        division_id: e.division_id,
-        division_name: e.divisions?.name || 'Operasional',
-        position_id: e.position_id,
-        position_name: e.positions?.name || 'Kasir',
-        position_code: e.positions?.code || null,
-        is_active: e.is_active,
-        created_at: e.created_at,
-        updated_at: e.updated_at,
-      }));
-
-      // Sync Supabase records into PersistentEmployeeStore
-      dbMapped.forEach((e: any) => PersistentEmployeeStore.save(e));
-
-      // Merge any local employees not yet present in Supabase by code/email
-      const merged = [...dbMapped];
-      for (const localEmp of fallbackList) {
-        const existsInDb = merged.some(
-          dbEmp =>
-            dbEmp.id === localEmp.id ||
-            (dbEmp.employee_code && localEmp.employee_code && dbEmp.employee_code.toUpperCase() === localEmp.employee_code.toUpperCase()) ||
-            (dbEmp.email && localEmp.email && dbEmp.email.toLowerCase() === localEmp.email.toLowerCase())
-        );
-        if (!existsInDb) {
-          merged.push(localEmp);
-        }
-      }
-      return merged;
+      .select(EMPLOYEE_SELECT)
+      .eq('business_id', businessId)
+      .order('created_at', { ascending: false });
+    if (error) {
+      console.error('[peopleActions] getLiveEmployees gagal:', error.message);
+      return { success: false, employees: [], message: error.message };
     }
-  } catch {
-    // offline or serverless fallback
+    return { success: true, employees: (data || []).map(mapDbEmployee) };
+  } catch (err: any) {
+    console.error('[peopleActions] getLiveEmployees error:', err);
+    return { success: false, employees: [], message: err?.message || 'Gagal membaca data pegawai.' };
   }
-
-  return fallbackList;
 }
 
+export async function createLiveEmployeeAction(dto: EmployeeDTO): Promise<EmployeeActionResult> {
+  const guard = await sessionBusiness(MANAGE_ROLES);
+  if (!guard.ok) return { success: false, message: guard.message };
+  dto = { ...dto, business_id: guard.businessId };
+  try {
+    if (!isUuid(dto.business_id)) {
+      return {
+        success: false,
+        message:
+          'Usaha ini belum terdaftar di database (ID usaha bukan UUID). Minta Super Admin menyelesaikan persetujuan (ACC) usaha terlebih dahulu.',
+      };
+    }
+    const code = (dto.employee_code || '').trim().toUpperCase();
+    const fullName = (dto.full_name || '').trim();
+    if (!code) return { success: false, message: 'Kode pegawai wajib diisi.' };
+    if (!fullName) return { success: false, message: 'Nama pegawai wajib diisi.' };
+    if (!isValidLoginPhone(dto.phone)) {
+      return { success: false, message: 'Nomor HP wajib diisi dengan benar karena dipakai pegawai untuk login.' };
+    }
+
+    const db = createAdminClient();
+
+    // Kode pegawai sudah ada di usaha ini -> perbarui (perilaku lama: tidak membuat duplikat).
+    const { data: existing, error: existErr } = await db
+      .from('employees')
+      .select('id')
+      .eq('business_id', dto.business_id)
+      .eq('employee_code', code)
+      .maybeSingle();
+    if (existErr) return { success: false, message: friendlyDbError(existErr) };
+    if (existing?.id) {
+      return updateLiveEmployeeAction(existing.id, { ...dto, employee_code: code });
+    }
+
+    const phoneLogin = normalizePhoneLogin(dto.phone);
+    const { data: phoneOwner, error: phoneErr } = await db
+      .from('employees')
+      .select('full_name, employee_code')
+      .eq('phone_login', phoneLogin)
+      .eq('is_active', true)
+      .limit(1);
+    if (phoneErr) return { success: false, message: friendlyDbError(phoneErr) };
+    if (phoneOwner && phoneOwner[0]) {
+      return {
+        success: false,
+        message: `Nomor HP ini sudah dipakai pegawai ${phoneOwner[0].full_name} (${phoneOwner[0].employee_code}). Satu nomor HP hanya untuk satu pegawai aktif.`,
+      };
+    }
+
+    const masters = await resolveMasters(db, dto.business_id, {
+      branch: dto.branch_name,
+      division: dto.division_name,
+      position: dto.position_name,
+    });
+    if (masters.error) return { success: false, message: masters.error };
+
+    const status = dto.employment_status || 'ACTIVE';
+    const { data: inserted, error: insErr } = await db
+      .from('employees')
+      .insert({
+        business_id: dto.business_id,
+        employee_code: code,
+        full_name: fullName,
+        nickname: dto.nickname?.trim() || null,
+        phone: canonicalPhone(dto.phone) || null,
+        phone_login: phoneLogin,
+        email: dto.email?.trim() || null,
+        address: dto.address?.trim() || null,
+        join_date: dto.join_date || null,
+        branch_id: masters.branch_id,
+        division_id: masters.division_id,
+        position_id: masters.position_id,
+        supervisor_id: isUuid(dto.supervisor_id) ? dto.supervisor_id : null,
+        employment_status: status,
+        is_active: status === 'ACTIVE',
+      })
+      .select(EMPLOYEE_SELECT)
+      .single();
+
+    if (insErr || !inserted) {
+      console.error('[peopleActions] insert pegawai gagal:', insErr);
+      return { success: false, message: friendlyDbError(insErr) };
+    }
+    return { success: true, employee: mapDbEmployee(inserted) };
+  } catch (err: any) {
+    console.error('[peopleActions] createLiveEmployee error:', err);
+    return { success: false, message: err?.message || 'Gagal menyimpan pegawai.' };
+  }
+}
+
+export async function updateLiveEmployeeAction(
+  id: string,
+  updates: Partial<EmployeeDTO> & { business_id: string }
+): Promise<EmployeeActionResult> {
+  const guard = await sessionBusiness(MANAGE_ROLES);
+  if (!guard.ok) return { success: false, message: guard.message };
+  updates = { ...updates, business_id: guard.businessId };
+  try {
+    if (!isUuid(updates.business_id)) {
+      return { success: false, message: 'Usaha ini belum terdaftar di database (ID usaha bukan UUID).' };
+    }
+    const db = createAdminClient();
+
+    // Cari baris pegawai: lewat UUID, atau (data lama dengan ID lokal) lewat kode pegawai.
+    let existing: any = null;
+    if (isUuid(id)) {
+      const { data, error } = await db
+        .from('employees')
+        .select(EMPLOYEE_SELECT)
+        .eq('id', id)
+        .eq('business_id', updates.business_id)
+        .maybeSingle();
+      if (error) return { success: false, message: friendlyDbError(error) };
+      existing = data;
+    } else if (updates.employee_code) {
+      const { data, error } = await db
+        .from('employees')
+        .select(EMPLOYEE_SELECT)
+        .eq('business_id', updates.business_id)
+        .eq('employee_code', updates.employee_code.trim().toUpperCase())
+        .maybeSingle();
+      if (error) return { success: false, message: friendlyDbError(error) };
+      existing = data;
+    }
+    if (!existing) {
+      return { success: false, message: 'Pegawai tidak ditemukan di database.' };
+    }
+
+    const patch: Record<string, any> = {};
+    if (updates.full_name !== undefined) patch.full_name = updates.full_name.trim();
+    if (updates.nickname !== undefined) patch.nickname = updates.nickname?.trim() || null;
+    if (updates.email !== undefined) patch.email = updates.email?.trim() || null;
+    if (updates.address !== undefined) patch.address = updates.address?.trim() || null;
+    if (updates.join_date !== undefined) patch.join_date = updates.join_date || null;
+
+    if (updates.phone !== undefined) {
+      if (!isValidLoginPhone(updates.phone)) {
+        return { success: false, message: 'Nomor HP wajib diisi dengan benar karena dipakai pegawai untuk login.' };
+      }
+      const phoneLogin = normalizePhoneLogin(updates.phone);
+      if (phoneLogin !== existing.phone_login) {
+        const { data: owner, error: ownerErr } = await db
+          .from('employees')
+          .select('id, full_name, employee_code')
+          .eq('phone_login', phoneLogin)
+          .eq('is_active', true)
+          .neq('id', existing.id)
+          .limit(1);
+        if (ownerErr) return { success: false, message: friendlyDbError(ownerErr) };
+        if (owner && owner[0]) {
+          return {
+            success: false,
+            message: `Nomor HP ini sudah dipakai pegawai ${owner[0].full_name} (${owner[0].employee_code}).`,
+          };
+        }
+      }
+      patch.phone = canonicalPhone(updates.phone) || null;
+      patch.phone_login = phoneLogin;
+    }
+
+    if (updates.employment_status !== undefined) {
+      patch.employment_status = updates.employment_status;
+      patch.is_active = updates.employment_status === 'ACTIVE';
+    }
+    if (updates.supervisor_id !== undefined) {
+      patch.supervisor_id = isUuid(updates.supervisor_id) ? updates.supervisor_id : null;
+    }
+
+    const namesProvided =
+      updates.branch_name !== undefined || updates.division_name !== undefined || updates.position_name !== undefined;
+    if (namesProvided) {
+      const masters = await resolveMasters(db, updates.business_id, {
+        branch: updates.branch_name,
+        division: updates.division_name,
+        position: updates.position_name,
+      });
+      if (masters.error) return { success: false, message: masters.error };
+      if (updates.branch_name !== undefined) patch.branch_id = masters.branch_id;
+      if (updates.position_name !== undefined || updates.division_name !== undefined) {
+        patch.position_id = masters.position_id ?? existing.position_id;
+        patch.division_id = masters.division_id ?? existing.division_id;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return { success: true, employee: mapDbEmployee(existing) };
+    }
+    patch.updated_at = new Date().toISOString();
+
+    const { data: updated, error: updErr } = await db
+      .from('employees')
+      .update(patch)
+      .eq('id', existing.id)
+      .eq('business_id', updates.business_id)
+      .select(EMPLOYEE_SELECT)
+      .single();
+    if (updErr || !updated) {
+      console.error('[peopleActions] update pegawai gagal:', updErr);
+      return { success: false, message: friendlyDbError(updErr) };
+    }
+    return { success: true, employee: mapDbEmployee(updated) };
+  } catch (err: any) {
+    console.error('[peopleActions] updateLiveEmployee error:', err);
+    return { success: false, message: err?.message || 'Gagal memperbarui pegawai.' };
+  }
+}
+
+/** Owner mengembalikan kata sandi pegawai ke kata sandi awal (4 digit terakhir nomor HP). */
+export async function resetEmployeePasswordAction(
+  employeeId: string,
+  businessId: string
+): Promise<{ success: boolean; message: string }> {
+  const guard = await sessionBusiness(['OWNER']);
+  if (!guard.ok) return { success: false, message: guard.message };
+  businessId = guard.businessId;
+  try {
+    if (!isUuid(employeeId) || !isUuid(businessId)) {
+      return { success: false, message: 'Data pegawai belum tersimpan di database.' };
+    }
+    const db = createAdminClient();
+    const { data: emp, error } = await db
+      .from('employees')
+      .select('id')
+      .eq('id', employeeId)
+      .eq('business_id', businessId)
+      .maybeSingle();
+    if (error) return { success: false, message: friendlyDbError(error) };
+    if (!emp) return { success: false, message: 'Pegawai tidak ditemukan di usaha ini.' };
+
+    await resetEmployeePassword(createSupabaseEmployeeAuthStore(db), employeeId);
+    return {
+      success: true,
+      message: 'Kata sandi dikembalikan ke 4 digit terakhir nomor HP. Pegawai wajib menggantinya saat login.',
+    };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal mereset kata sandi.' };
+  }
+}
+
+/** Katalog cabang/divisi/jabatan usaha ini dari database (hanya untuk usaha yang sudah terdaftar). */
 export async function getLivePeopleCatalogAction(businessId: string): Promise<{
   branches: any[];
   divisions: any[];
   positions: any[];
 }> {
-  const sbBusinessId = resolveSupabaseBusinessId(businessId);
+  const guard = await sessionBusiness();
+  if (!guard.ok) return { branches: [], divisions: [], positions: [] };
+  businessId = guard.businessId;
+  if (!isUuid(businessId)) return { branches: [], divisions: [], positions: [] };
   try {
-    const supabase = createAdminClient();
+    const db = createAdminClient();
     const [bRes, dRes, pRes] = await Promise.all([
-      supabase.from('branches').select('id, business_id, name, address, phone, is_active').eq('business_id', sbBusinessId),
-      supabase.from('divisions').select('*').eq('business_id', sbBusinessId),
-      supabase.from('positions').select('*').eq('business_id', sbBusinessId),
+      db.from('branches').select('id, business_id, name, address, phone, is_active').eq('business_id', businessId),
+      db.from('divisions').select('*').eq('business_id', businessId),
+      db.from('positions').select('*').eq('business_id', businessId),
     ]);
     return {
       branches: bRes.data || [],
       divisions: dRes.data || [],
       positions: pRes.data || [],
     };
-  } catch {
+  } catch (err) {
+    console.error('[peopleActions] getLivePeopleCatalog error:', err);
     return { branches: [], divisions: [], positions: [] };
   }
 }
 
-export async function createLiveEmployeeAction(dto: EmployeeDTO): Promise<{ success: boolean; employee?: any; message?: string }> {
-  try {
-    const sbBusinessId = resolveSupabaseBusinessId(dto.business_id);
-    const newEmp: Employee = {
-      id: dto.id || `emp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-      business_id: dto.business_id,
-      employee_code: dto.employee_code.trim().toUpperCase(),
-      full_name: dto.full_name.trim(),
-      nickname: dto.nickname?.trim() || null,
-      phone: dto.phone?.trim() || null,
-      email: dto.email?.trim() || null,
-      branch_id: dto.branch_id || null,
-      branch_name: dto.branch_name || 'Cabang Utama Bengkel Tas Sepatu',
-      division_id: dto.division_id || null,
-      division_name: dto.division_name || 'Operasional Kasir',
-      position_id: dto.position_id || null,
-      position_name: dto.position_name || 'Kasir',
-      supervisor_id: dto.supervisor_id || null,
-      employment_status: dto.employment_status || 'ACTIVE',
-      base_salary: dto.base_salary !== undefined ? dto.base_salary : null,
-      incentive_rate: dto.incentive_rate !== undefined ? dto.incentive_rate : null,
-      is_active: (dto.employment_status || 'ACTIVE') === 'ACTIVE',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-
-    // 1. Save to Persistent Server File Store
-    PersistentEmployeeStore.save(newEmp);
-
-    // 2. Sync cleanly to Supabase with valid UUIDs
-    try {
-      const supabase = createAdminClient();
-      const refs = await resolveSupabaseRefs(supabase, sbBusinessId, dto);
-
-      const { data: existingDb } = await supabase
-        .from('employees')
-        .select('id')
-        .eq('business_id', sbBusinessId)
-        .eq('employee_code', newEmp.employee_code)
-        .maybeSingle();
-
-      const payload = {
-        business_id: sbBusinessId,
-        employee_code: newEmp.employee_code,
-        full_name: newEmp.full_name,
-        nickname: newEmp.nickname,
-        phone: newEmp.phone,
-        email: newEmp.email,
-        branch_id: refs.branchId,
-        division_id: refs.divisionId,
-        position_id: refs.positionId,
-        employment_status: newEmp.employment_status,
-        is_active: newEmp.is_active,
-        updated_at: new Date().toISOString(),
-      };
-
-      if (existingDb?.id) {
-        await supabase.from('employees').update(payload).eq('id', existingDb.id);
-      } else {
-        await supabase.from('employees').insert(payload);
-      }
-    } catch (sbErr) {
-      console.warn('[peopleActions] Supabase employee sync warning:', sbErr);
-    }
-
-    return { success: true, employee: newEmp };
-  } catch (err: any) {
-    return { success: false, message: err.message };
-  }
-}
-
-export async function updateLiveEmployeeAction(id: string, updates: Partial<EmployeeDTO> & { business_id: string }): Promise<{ success: boolean; employee?: any; message?: string }> {
-  try {
-    const sbBusinessId = resolveSupabaseBusinessId(updates.business_id);
-    const existing = PersistentEmployeeStore.listAll().find(e => e.id === id)
-      || (updates.employee_code ? PersistentEmployeeStore.findByIdentifier(updates.employee_code) : null);
-
-    if (!existing) {
-      return { success: false, message: 'Pegawai tidak ditemukan di store.' };
-    }
-
-    const updated: Employee = {
-      ...existing,
-      full_name: updates.full_name !== undefined ? updates.full_name.trim() : existing.full_name,
-      nickname: updates.nickname !== undefined ? (updates.nickname?.trim() || null) : existing.nickname,
-      phone: updates.phone !== undefined ? (updates.phone?.trim() || null) : existing.phone,
-      email: updates.email !== undefined ? (updates.email?.trim() || null) : existing.email,
-      branch_id: updates.branch_id !== undefined ? (updates.branch_id || null) : existing.branch_id,
-      branch_name: updates.branch_name !== undefined ? (updates.branch_name || existing.branch_name) : existing.branch_name,
-      division_id: updates.division_id !== undefined ? (updates.division_id || null) : existing.division_id,
-      division_name: updates.division_name !== undefined ? (updates.division_name || existing.division_name) : existing.division_name,
-      position_id: updates.position_id !== undefined ? (updates.position_id || null) : existing.position_id,
-      position_name: updates.position_name !== undefined ? (updates.position_name || existing.position_name) : existing.position_name,
-      employment_status: updates.employment_status !== undefined ? updates.employment_status : existing.employment_status,
-      is_active: updates.employment_status !== undefined ? updates.employment_status === 'ACTIVE' : existing.is_active,
-      updated_at: new Date().toISOString(),
-    };
-
-    // 1. Persist to server file store
-    PersistentEmployeeStore.save(updated);
-
-    // 2. Sync to Supabase using valid UUIDs
-    try {
-      const supabase = createAdminClient();
-      const refs = await resolveSupabaseRefs(supabase, sbBusinessId, {
-        branch_id: updated.branch_id,
-        branch_name: updated.branch_name,
-        division_id: updated.division_id,
-        division_name: updated.division_name,
-        position_id: updated.position_id,
-        position_name: updated.position_name,
-      });
-
-      const dbPayload = {
-        full_name: updated.full_name,
-        nickname: updated.nickname,
-        phone: updated.phone,
-        email: updated.email,
-        branch_id: refs.branchId,
-        division_id: refs.divisionId,
-        position_id: refs.positionId,
-        employment_status: updated.employment_status,
-        is_active: updated.is_active,
-        updated_at: updated.updated_at,
-      };
-
-      if (isValidUuid(id)) {
-        await supabase.from('employees').update(dbPayload).eq('id', id);
-      } else {
-        await supabase
-          .from('employees')
-          .update(dbPayload)
-          .eq('business_id', sbBusinessId)
-          .eq('employee_code', updated.employee_code);
-      }
-    } catch {
-      // Supabase sync fallback ignored
-    }
-
-    return { success: true, employee: updated };
-  } catch (err: any) {
-    return { success: false, message: err.message };
-  }
-}
-
-export async function deleteLiveEmployeeAction(id: string, businessId: string, employeeCode?: string): Promise<{ success: boolean }> {
-  try {
-    PersistentEmployeeStore.delete(id, businessId);
-    const supabase = createAdminClient();
-    const sbBusinessId = resolveSupabaseBusinessId(businessId);
-    if (isValidUuid(id)) {
-      await supabase.from('employees').delete().eq('id', id);
-    } else if (employeeCode) {
-      await supabase.from('employees').delete().eq('business_id', sbBusinessId).eq('employee_code', employeeCode);
-    }
-    return { success: true };
-  } catch {
-    return { success: false };
-  }
+/**
+ * "Hapus" pegawai = nonaktifkan. Database melarang hapus fisik data pegawai
+ * (trigger prevent_hard_delete_people), sehingga riwayat tetap terjaga.
+ */
+export async function deleteLiveEmployeeAction(
+  id: string,
+  businessId: string,
+  employeeCode?: string
+): Promise<{ success: boolean; message?: string }> {
+  const res = await updateLiveEmployeeAction(id, {
+    business_id: businessId,
+    employee_code: employeeCode,
+    employment_status: 'INACTIVE',
+  });
+  return { success: res.success, message: res.message };
 }

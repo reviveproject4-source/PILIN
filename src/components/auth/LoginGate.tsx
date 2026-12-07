@@ -23,6 +23,7 @@ import {
 import { DashboardRole } from '@/components/layout/DashboardTopBar';
 import { submitOwnerOnboardingAction } from '@/app/actions/onboardingActions';
 import {
+  changeEmployeePasswordAction,
   requestPasswordResetOtpAction,
   verifyOtpAndSetPasswordAction,
   verifyTenantLoginAction,
@@ -42,7 +43,17 @@ export function LoginGate({
   defaultRole,
 }: LoginGateProps) {
   // Navigation State: 'LOGIN' | 'REGISTER' | 'REGISTER_SUCCESS' | 'RESET_PASSWORD'
-  const [activeTab, setActiveTab] = useState<'LOGIN' | 'REGISTER' | 'REGISTER_SUCCESS' | 'RESET_PASSWORD'>('LOGIN');
+  const [activeTab, setActiveTab] = useState<'LOGIN' | 'REGISTER' | 'REGISTER_SUCCESS' | 'RESET_PASSWORD' | 'CHANGE_PASSWORD'>('LOGIN');
+  // Pegawai yang masih memakai kata sandi awal: wajib ganti sandi sebelum masuk.
+  const [pendingEmployee, setPendingEmployee] = useState<{
+    identifier: string;
+    currentPassword: string;
+    role: DashboardRole;
+    userName: string;
+  } | null>(null);
+  const [empNewPassword, setEmpNewPassword] = useState('');
+  const [empConfirmPassword, setEmpConfirmPassword] = useState('');
+  const [changeLoading, setChangeLoading] = useState(false);
 
   // Login Form States
   const [selectedRole, setSelectedRole] = useState<DashboardRole>(defaultRole || 'OWNER');
@@ -123,28 +134,11 @@ export function LoginGate({
         }
       }
 
-      // Collect all known employees across all businesses from localStorage (Master Pegawai)
-      const clientKnownEmployees: any[] = [];
-      if (typeof window !== 'undefined') {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith('pilin_employees_')) {
-            try {
-              const list = JSON.parse(localStorage.getItem(key) || '[]');
-              if (Array.isArray(list)) {
-                clientKnownEmployees.push(...list);
-              }
-            } catch {}
-          }
-        }
-      }
-
       const verifyRes = await verifyTenantLoginAction(
         selectedRole,
         cleanUsername,
         cleanPassword,
-        clientKnownPassword,
-        clientKnownEmployees
+        clientKnownPassword
       );
 
       if (!verifyRes.success) {
@@ -154,6 +148,7 @@ export function LoginGate({
       }
 
       if (verifyRes.tenant) {
+        // Konteks usaha mengikuti akun yang login (Owner maupun pegawai), bukan usaha bawaan.
         TenantService.completeOnboarding({
           businessId: verifyRes.tenant.businessId,
           businessName: verifyRes.tenant.businessName,
@@ -164,15 +159,69 @@ export function LoginGate({
         });
       }
 
+      // Server sudah membuat sesi; beri tahu pengelola cermin data agar langsung memulai sinkron.
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('pilin:session-changed'));
+      }
+
+      // Pegawai dengan kata sandi awal wajib menggantinya dulu.
+      if (selectedRole !== 'OWNER' && verifyRes.mustChangePassword) {
+        setPendingEmployee({
+          identifier: cleanUsername,
+          currentPassword: cleanPassword,
+          role: selectedRole,
+          userName: verifyRes.employee?.fullName || cleanUsername,
+        });
+        setEmpNewPassword('');
+        setEmpConfirmPassword('');
+        setLoginLoading(false);
+        setActiveTab('CHANGE_PASSWORD');
+        setSuccessMessage('Login berhasil. Demi keamanan, ganti kata sandi awal Anda terlebih dahulu.');
+        return;
+      }
+
       setLoginLoading(false);
       const finalUserName = selectedRole === 'OWNER'
         ? (verifyRes.tenant?.ownerName || cleanUsername)
-        : (verifyRes.employeeName || cleanUsername);
+        : (verifyRes.employee?.fullName || cleanUsername);
       onLoginSuccess(selectedRole, finalUserName, false);
     } catch (err: any) {
       setLoginLoading(false);
       setErrorMessage(err?.message || 'Gagal memverifikasi login. Pastikan kredensial dan jabatan Anda sesuai.');
       return; // STRICT STOP: Do NOT proceed on error!
+    }
+  };
+
+  // Pegawai mengganti kata sandi awal
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingEmployee) return;
+    if (empNewPassword !== empConfirmPassword) {
+      setErrorMessage('Konfirmasi kata sandi tidak sama.');
+      return;
+    }
+    setErrorMessage(null);
+    setChangeLoading(true);
+    try {
+      const res = await changeEmployeePasswordAction(
+        pendingEmployee.identifier,
+        pendingEmployee.currentPassword,
+        empNewPassword
+      );
+      if (!res.success) {
+        setErrorMessage(res.message);
+        setChangeLoading(false);
+        return;
+      }
+      const { role, userName } = pendingEmployee;
+      setPendingEmployee(null);
+      setEmpNewPassword('');
+      setEmpConfirmPassword('');
+      setChangeLoading(false);
+      onLoginSuccess(role, userName, false);
+    } catch (err: any) {
+      setChangeLoading(false);
+      setErrorMessage(err?.message || 'Gagal mengganti kata sandi.');
     }
   };
 
@@ -453,7 +502,7 @@ export function LoginGate({
         </div>
 
         {/* Tab Selector: Masuk vs Daftar */}
-        {activeTab !== 'REGISTER_SUCCESS' && activeTab !== 'RESET_PASSWORD' && (
+        {activeTab !== 'REGISTER_SUCCESS' && activeTab !== 'RESET_PASSWORD' && activeTab !== 'CHANGE_PASSWORD' && (
           <div className="grid grid-cols-2 p-1 bg-slate-900 rounded-xl border border-slate-800">
             <button
               type="button"
@@ -494,6 +543,57 @@ export function LoginGate({
           <div className="p-3 bg-emerald-950/80 border border-emerald-800 text-emerald-300 rounded-xl text-xs font-semibold">
             {successMessage}
           </div>
+        )}
+
+        {/* TAB: GANTI KATA SANDI AWAL (PEGAWAI) */}
+        {activeTab === 'CHANGE_PASSWORD' && pendingEmployee && (
+          <form onSubmit={handleChangePasswordSubmit} className="space-y-4">
+            <h2 className="text-sm font-extrabold text-white">Ganti Kata Sandi Awal</h2>
+            <div>
+              <label className="text-xs font-bold text-slate-300 block mb-1">Kata Sandi Baru:</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3.5" />
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  value={empNewPassword}
+                  onChange={e => setEmpNewPassword(e.target.value)}
+                  placeholder="Minimal 6 karakter"
+                  autoComplete="new-password"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-10 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#F26522]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword(!showNewPassword)}
+                  className="absolute right-3 top-2.5 p-1 text-slate-400 hover:text-white transition-colors cursor-pointer"
+                  title={showNewPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                >
+                  {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-300 block mb-1">Ulangi Kata Sandi Baru:</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3.5" />
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  value={empConfirmPassword}
+                  onChange={e => setEmpConfirmPassword(e.target.value)}
+                  placeholder="Ketik ulang kata sandi baru"
+                  autoComplete="new-password"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#F26522]"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={changeLoading}
+              className="w-full py-3 bg-[#F26522] hover:bg-[#d95416] text-white font-bold rounded-xl text-xs transition-all shadow-lg shadow-orange-950/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{changeLoading ? 'MENYIMPAN...' : 'SIMPAN & MASUK'}</span>
+            </button>
+          </form>
         )}
 
         {/* TAB 1: MASUK AKUN */}

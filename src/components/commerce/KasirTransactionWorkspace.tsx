@@ -25,6 +25,13 @@ import { getLiveCustomersAction, saveImportedCustomersAction } from '@/app/actio
 import { ServiceOrderStatus } from '@/lib/types';
 import { Salutation, extractSalutation, formatCustomerName } from '@/lib/salutationHelper';
 import { normalizePhoneNumber } from '@/lib/normalizePhoneNumber';
+
+/** Dua nomor dianggap sama bila bentuk bakunya (628xxxx) sama; data lama tidak diubah. */
+const samePhone = (a?: string | null, b?: string | null): boolean => {
+  const na = normalizePhoneNumber(a);
+  const nb = normalizePhoneNumber(b);
+  return !!na && na === nb;
+};
 import { IndustryTemplateService, IndustryCategory, IndustryTemplate } from '@/domains/retention/industryTemplateService';
 import { TransactionManagementService, RegularTransactionItem, DepositTopupItem } from '@/domains/commerce/transactionManagementService';
 import { PromoManagementService, PromoBundleConfig, PromoBasicItem, PromoGeneralItem, PromoVoucherItem } from '@/domains/promo/promoManagementService';
@@ -644,7 +651,7 @@ export function KasirTransactionWorkspace({
 
   // Selected customer object
   const currentSelectedCustomer = useMemo(() => {
-    return customerList.find(c => c.id === selectedCustomerId || (customerPhone && c.phone === customerPhone.trim()));
+    return customerList.find(c => c.id === selectedCustomerId || (customerPhone && samePhone(c.phone, customerPhone)));
   }, [customerList, selectedCustomerId, customerPhone]);
 
   const customerLoyaltyPoints = currentSelectedCustomer?.loyaltyPoints || 0;
@@ -739,8 +746,9 @@ export function KasirTransactionWorkspace({
         setFeedback({ type: 'error', text: 'Silakan pilih atau masukkan data pelanggan terlebih dahulu untuk top-up deposit.' });
         return;
       }
-      const cleanPhone = topupCustPhone.trim();
-      const existing = customerList.find(c => c.phone === cleanPhone);
+      const typedTopupPhone = topupCustPhone.trim();
+      const existing = customerList.find(c => samePhone(c.phone, typedTopupPhone));
+      const cleanPhone = existing ? existing.phone : (normalizePhoneNumber(typedTopupPhone) || typedTopupPhone);
       if (existing) {
         target = existing;
       } else {
@@ -1092,7 +1100,9 @@ export function KasirTransactionWorkspace({
     const pointsDeducted = useLoyaltyPoints ? Math.min(customerLoyaltyPoints, redeemedPointsQty) : 0;
 
     const finalCustomerName = formatCustomerName(customerName, selectedSalutation);
-    const finalPhone = customerPhone.trim();
+    const typedPhone = customerPhone.trim();
+    const matchedCustomer = customerList.find(c => samePhone(c.phone, typedPhone));
+    const finalPhone = matchedCustomer ? matchedCustomer.phone : (normalizePhoneNumber(typedPhone) || typedPhone);
     const finalAddress = customerAddress.trim();
     const serviceSummary = finalItems.length === 1 
       ? finalItems[0].service 
@@ -1302,11 +1312,17 @@ export function KasirTransactionWorkspace({
       setFeedback({ type: 'error', text: 'Nama dan Nomor HP Pelanggan wajib diisi.' });
       return;
     }
+    const typedNewPhone = newCustPhone.trim();
+    const dupCustomer = customerList.find(c => samePhone(c.phone, typedNewPhone));
+    if (dupCustomer) {
+      setFeedback({ type: 'error', text: `Nomor HP ini sudah terdaftar atas nama ${dupCustomer.name}.` });
+      return;
+    }
     const finalFormattedName = formatCustomerName(newCustName, newCustSalutation);
     const newC: PosCustomerItem = {
       id: `cust-${Date.now()}`,
       name: finalFormattedName,
-      phone: newCustPhone.trim(),
+      phone: normalizePhoneNumber(typedNewPhone) || typedNewPhone,
       status: 'NEW',
       totalTrx: 1,
       lastVisit: new Date().toISOString().substring(0, 10),
