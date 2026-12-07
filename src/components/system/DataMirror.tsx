@@ -44,6 +44,8 @@ export default function DataMirror() {
   const [authed, setAuthed] = useState(false);
   const [conflicts, setConflicts] = useState<Record<string, ConflictInfo>>({});
   const [note, setNote] = useState('');
+  // Ikon status cloud tidak boleh menutupi menu: "Tersimpan" hanya tampil sebentar, lalu hilang sendiri.
+  const [showPill, setShowPill] = useState(false);
 
   const bizRef = useRef<string | null>(null);
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -292,6 +294,19 @@ export default function DataMirror() {
     await pushNow(collection, true);
   };
 
+  useEffect(() => {
+    if (status === 'SYNCING') {
+      setShowPill(true);
+      return;
+    }
+    if (status === 'SYNCED') {
+      setShowPill(true);
+      const t = setTimeout(() => setShowPill(false), 2500);
+      return () => clearTimeout(t);
+    }
+    setShowPill(status === 'ERROR' || status === 'CONFLICT');
+  }, [status]);
+
   if (!authed) return null;
 
   const conflictKeys = Object.keys(conflicts);
@@ -306,15 +321,19 @@ export default function DataMirror() {
 
   return (
     <div className="print:hidden">
-      <div
-        title={note || pill.text}
-        className={`fixed bottom-3 left-3 z-[60] rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm ${pill.cls}`}
-      >
-        {pill.text}
-      </div>
+      {showPill && (
+        <div
+          title={note || pill.text}
+          className={`fixed bottom-20 left-3 z-[60] rounded-full border px-3 py-1 text-[11px] font-medium shadow-sm ${
+            status === 'SYNCED' || status === 'SYNCING' ? 'pointer-events-none' : ''
+          } ${pill.cls}`}
+        >
+          {pill.text}
+        </div>
+      )}
 
       {conflictKeys.length > 0 && (
-        <div className="fixed inset-x-3 bottom-12 z-[70] max-w-xl rounded-xl border border-red-200 bg-white p-4 shadow-lg">
+        <div className="fixed inset-x-3 bottom-20 z-[70] max-w-xl rounded-xl border border-red-200 bg-white p-4 shadow-lg">
           <p className="text-sm font-semibold text-slate-800">Data di cloud berbeda dengan data di perangkat ini</p>
           <p className="mt-1 text-xs text-slate-600">
             Pilih data mana yang dipakai. Tidak ada yang ditimpa sebelum Anda memilih. Versi lama di cloud tetap tersimpan di riwayat.

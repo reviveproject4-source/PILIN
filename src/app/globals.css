@@ -2,6 +2,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Huruf lebih besar di layar (tidak mempengaruhi cetak nota). */
+@media screen {
+  html { font-size: 112.5%; }
+  .text-\[8px\]  { font-size: 0.55rem !important; }
+  .text-\[9px\]  { font-size: 0.6rem !important; }
+  .text-\[10px\] { font-size: 0.65rem !important; }
+  .text-\[11px\] { font-size: 0.72rem !important; }
+}
+
 :root {
   --bg-primary: #f8fafc;
   --bg-surface: #ffffff;
