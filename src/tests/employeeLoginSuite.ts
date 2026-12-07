@@ -3,6 +3,7 @@
  * Jalankan: npx tsx src/tests/employeeLoginSuite.ts
  * Memakai penyimpanan in-memory, tidak menyentuh database.
  */
+import { canRestoreSession } from '../domains/people/sessionRestore';
 import assert from 'node:assert/strict';
 import {
   AuthEmployee,
@@ -90,6 +91,17 @@ async function test(name: string, fn: () => Promise<void> | void) {
     assert.equal(canonicalPhone('+62 895-3974-63215'), '62895397463215');
     assert.equal(canonicalPhone('62895397463215'), '62895397463215');
     assert.equal(canonicalPhone(''), '');
+  });
+
+  await test('tetap login: owner dipulihkan; pegawai hanya bila aktif, punya sandi sendiri, tidak wajib ganti', () => {
+    const ok = { is_active: true, employment_status: 'ACTIVE' };
+    assert.equal(canRestoreSession({ role: 'OWNER', subjectType: 'OWNER' }), true);
+    assert.equal(canRestoreSession({ role: 'KASIR', subjectType: 'EMPLOYEE', employee: ok, cred: { password_hash: 'x', must_change_password: false } }), true);
+    assert.equal(canRestoreSession({ role: 'KASIR', subjectType: 'EMPLOYEE', employee: ok, cred: { password_hash: 'x', must_change_password: true } }), false);
+    assert.equal(canRestoreSession({ role: 'KASIR', subjectType: 'EMPLOYEE', employee: ok, cred: null }), false);
+    assert.equal(canRestoreSession({ role: 'KASIR', subjectType: 'EMPLOYEE', employee: { is_active: false, employment_status: 'INACTIVE' }, cred: { password_hash: 'x', must_change_password: false } }), false);
+    assert.equal(canRestoreSession({ role: 'KASIR', subjectType: 'EMPLOYEE', employee: null, cred: { password_hash: 'x', must_change_password: false } }), false);
+    assert.equal(canRestoreSession({ role: 'SUPER_ADMIN', subjectType: 'OWNER' }), false);
   });
 
   await test('kata sandi awal = 4 digit terakhir HP', () => {
