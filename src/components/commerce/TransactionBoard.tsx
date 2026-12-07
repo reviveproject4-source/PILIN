@@ -57,7 +57,7 @@ function matchesSearch(t: BoardTrx, customerId: string, field: SearchField, raw:
 function StateBadge({ trx }: { trx: SettleableTrx }) {
   const s = trxState(trx);
   if (s === 'DP') {
-    return <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-bold text-[11px]">DP · sisa {rp(remainingOf(trx))}</span>;
+    return <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-bold text-[11px]">{trx.pay_on_pickup ? 'Bayar saat diambil' : 'DP'} · sisa {rp(remainingOf(trx))}</span>;
   }
   if (s === 'MENUNGGU_DIAMBIL') {
     const p = pickupProgress(trx);
@@ -191,7 +191,7 @@ export function RekapTransaksiModal<T extends BoardTrx>({
                 <div><span className="text-slate-500">Tanggal masuk</span><div className="font-bold text-slate-900 dark:text-white">{[formatDate(t.date), t.time].filter(Boolean).join(' · ') || '-'}</div></div>
                 <div><span className="text-slate-500">Tanggal selesai</span><div className="font-bold text-slate-900 dark:text-white">{formatDate(t.estimatedCompletion) || '-'}</div></div>
                 <div><span className="text-slate-500">Nominal nota</span><div className="font-extrabold text-slate-900 dark:text-white">{rp(t.total)}</div></div>
-                <div><span className="text-slate-500">Dibayar{isPaid(t) ? '' : ' (DP)'}</span><div className="font-extrabold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
+                <div><span className="text-slate-500">Dibayar{isPaid(t) ? '' : t.pay_on_pickup ? ' (belum)' : ' (DP)'}</span><div className="font-extrabold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
                 {!isPaid(t) && <div className="col-span-2"><span className="text-slate-500">Sisa tagihan</span><div className="font-extrabold text-amber-600 dark:text-amber-400">{rp(remainingOf(t))}</div></div>}
                 <div className="col-span-2 text-slate-500">{t.service} ({t.qty}x)</div>
               </div>
@@ -310,7 +310,7 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
               <div className="font-bold text-sm text-slate-900 dark:text-white">{selected.customer}</div>
               <div className="font-mono text-slate-500">{selected.phone}</div>
               <div className="flex justify-between pt-2"><span className="text-slate-500">Total nota</span><span className="font-bold text-slate-900 dark:text-white">{rp(selected.total)}</span></div>
-              {selected.payment_type === 'DP' && (
+              {selected.payment_type === 'DP' && !selected.pay_on_pickup && (
                 <div className="flex justify-between"><span className="text-slate-500">DP diterima</span><span className="font-bold text-slate-900 dark:text-white">{rp(selected.dp_amount || 0)}</span></div>
               )}
               <div className="flex justify-between"><span className="text-slate-500">Sisa tagihan</span>
@@ -322,7 +322,7 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
 
             {!isPaid(selected) && (
               <div className="space-y-2">
-                <div className="font-bold text-slate-700 dark:text-slate-300">1. Terima pelunasan</div>
+                <div className="font-bold text-slate-700 dark:text-slate-300">{selected.pay_on_pickup ? '2. Terima pembayaran' : '1. Terima pelunasan'}</div>
                 <div className="grid grid-cols-2 gap-2">
                   {([['CASH', 'Tunai'], ['QRIS_TRANSFER', 'Transfer']] as Array<[SettleMethod, string]>).map(([k, label]) => (
                     <button
@@ -351,11 +351,11 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
 
             <div className="space-y-2">
               <div className="font-bold text-slate-700 dark:text-slate-300">
-                {isPaid(selected) ? 'Centang layanan yang sudah diambil' : '2. Pengambilan (aktif setelah lunas)'}
+                {isPaid(selected) ? 'Centang layanan yang sudah diambil' : selected.pay_on_pickup ? '1. Centang layanan yang diserahkan' : '2. Pengambilan (aktif setelah lunas)'}
               </div>
               {pickupItems(selected).map(it => {
                 const checked = !!selected.picked_up?.[it.key] || (!selected.pickup_tracked && isPaid(selected));
-                const locked = !isPaid(selected) || (!selected.pickup_tracked && isPaid(selected) && checked);
+                const locked = (!isPaid(selected) && !selected.pay_on_pickup) || (!selected.pickup_tracked && isPaid(selected) && checked);
                 return (
                   <label
                     key={it.key}

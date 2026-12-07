@@ -19,6 +19,7 @@ export interface PrintableTransaction {
   remaining_deposit_balance?: number;
   total: number;
   payment_type?: 'LUNAS' | 'DP';
+  pay_on_pickup?: boolean;
   dp_amount?: number;
   remaining_amount?: number;
   method: 'CASH' | 'QRIS_TRANSFER' | 'DEPOSIT';
@@ -330,10 +331,14 @@ class BluetoothThermalPrinterService {
     }
 
     if (trx.payment_type === 'DP') {
-      const dpLabel = `DP DITERIMA (${trx.method}):`;
-      const dpVal = `Rp ${(trx.dp_amount || 0).toLocaleString('id-ID')}`;
-      const dpPad = Math.max(1, 32 - dpLabel.length - dpVal.length);
-      pushText(`${dpLabel}${' '.repeat(dpPad)}${dpVal}\n`);
+      if (trx.pay_on_pickup) {
+        pushText('PEMBAYARAN: BAYAR SAAT DIAMBIL\n');
+      } else {
+        const dpLabel = `DP DITERIMA (${trx.method}):`;
+        const dpVal = `Rp ${(trx.dp_amount || 0).toLocaleString('id-ID')}`;
+        const dpPad = Math.max(1, 32 - dpLabel.length - dpVal.length);
+        pushText(`${dpLabel}${' '.repeat(dpPad)}${dpVal}\n`);
+      }
 
       const sisaLabel = 'SISA TAGIHAN:';
       const sisaVal = `Rp ${(trx.remaining_amount || 0).toLocaleString('id-ID')}`;
@@ -341,7 +346,7 @@ class BluetoothThermalPrinterService {
       bytes.push(0x1B, 0x21, 0x08);
       pushText(`${sisaLabel}${' '.repeat(sisaPad)}${sisaVal}\n`);
       bytes.push(0x1B, 0x21, 0x00);
-      pushText('(Pelunasan saat pengambilan)\n');
+      pushText(trx.pay_on_pickup ? '(Dibayar saat barang diambil)\n' : '(Pelunasan saat pengambilan)\n');
     } else {
       const payLabel = 'PEMBAYARAN:';
       const payVal = trx.method === 'DEPOSIT' ? 'SALDO DEPOSIT (LUNAS)' : `${trx.method} (LUNAS)`;
