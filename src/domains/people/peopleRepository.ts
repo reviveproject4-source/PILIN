@@ -5,7 +5,13 @@ import {
   CreateEmployeeDTO, UpdateEmployeeDTO 
 } from './people.types';
 import { createClient } from '@/lib/supabase/client';
-import { createLiveEmployeeAction, getLiveEmployeesAction, updateLiveEmployeeAction } from '@/app/actions/peopleActions';
+import {
+  createLiveEmployeeAction,
+  deleteLiveEmployeeAction,
+  getLiveEmployeesAction,
+  getLivePeopleCatalogAction,
+  updateLiveEmployeeAction,
+} from '@/app/actions/peopleActions';
 
 export interface BranchItem {
   id: string;
@@ -140,14 +146,14 @@ export class PeopleRepository {
           .insert({
             business_id,
             name: newBranch.name,
-            code: newBranch.code,
             address: newBranch.address,
+            is_active: true,
           })
-          .select('id, business_id, name, code, address')
+          .select('id, business_id, name, address')
           .single();
 
         if (!error && data) {
-          return data as BranchItem;
+          return { ...data, code: newBranch.code } as BranchItem;
         }
       } catch {}
     }
@@ -177,7 +183,6 @@ export class PeopleRepository {
           .from('branches')
           .update({
             name: updatedBranch.name,
-            code: updatedBranch.code,
             address: updatedBranch.address,
           })
           .eq('id', id);
@@ -190,6 +195,23 @@ export class PeopleRepository {
 
   static async listDivisions(business_id: string): Promise<Division[]> {
     const stored = this.getStoredData<Division[]>(`pilin_divisions_${business_id}`, []);
+    if (!this.isMockMode() && business_id !== 'demo' && business_id !== 'demo-tenant') {
+      try {
+        const catalog = await getLivePeopleCatalogAction(business_id);
+        if (catalog.divisions.length > 0) {
+          const merged = [...catalog.divisions];
+          for (const localDiv of stored) {
+            if (!merged.some(d => d.id === localDiv.id || d.name?.toLowerCase() === localDiv.name?.toLowerCase())) {
+              merged.push(localDiv);
+            }
+          }
+          this.mockDivisions = merged;
+          this.setStoredData(`pilin_divisions_${business_id}`, merged);
+          return merged;
+        }
+      } catch {}
+    }
+
     if (stored.length > 0) {
       this.mockDivisions = stored;
       return stored;
@@ -262,6 +284,23 @@ export class PeopleRepository {
 
   static async listPositions(business_id: string, division_id?: string): Promise<Position[]> {
     const stored = this.getStoredData<Position[]>(`pilin_positions_${business_id}`, []);
+    if (!this.isMockMode() && business_id !== 'demo' && business_id !== 'demo-tenant') {
+      try {
+        const catalog = await getLivePeopleCatalogAction(business_id);
+        if (catalog.positions.length > 0) {
+          const merged: Position[] = [...catalog.positions];
+          for (const localPos of stored) {
+            if (!merged.some(p => p.id === localPos.id || p.name?.toLowerCase() === localPos.name?.toLowerCase())) {
+              merged.push(localPos);
+            }
+          }
+          this.mockPositions = merged;
+          this.setStoredData(`pilin_positions_${business_id}`, merged);
+          return division_id ? merged.filter(p => p.division_id === division_id) : merged;
+        }
+      } catch {}
+    }
+
     const list = stored.length > 0 ? stored : (this.mockPositions.length > 0 ? this.mockPositions : this.listPositionsMock(business_id));
     return division_id ? list.filter(p => p.division_id === division_id) : list;
   }
@@ -333,16 +372,44 @@ export class PeopleRepository {
 
   static async listEmployees(business_id: string, filters?: { branch_id?: string; division_id?: string; status?: string }): Promise<Employee[]> {
     const stored = this.getStoredData<Employee[]>(`pilin_employees_${business_id}`, []);
-    if (stored.length > 0) {
-      return stored.filter(e => {
+
+    const applyFilters = (list: Employee[]) =>
+      list.filter(e => {
         if (filters?.branch_id && filters.branch_id !== 'ALL' && e.branch_id !== filters.branch_id) return false;
         if (filters?.division_id && filters.division_id !== 'ALL' && e.division_id !== filters.division_id) return false;
         if (filters?.status && filters.status !== 'ALL' && e.employment_status !== filters.status) return false;
         return true;
       });
+
+    // Always try syncing live employees (Supabase + PersistentEmployeeStore) when not in demo mode
+    if (business_id !== 'demo' && business_id !== 'demo-tenant') {
+      try {
+        const serverEmps = await getLiveEmployeesAction(business_id);
+        if (serverEmps && serverEmps.length > 0) {
+          const merged: Employee[] = [...serverEmps];
+          for (const localEmp of stored) {
+            const exists = merged.some(
+              s =>
+                s.id === localEmp.id ||
+                (s.employee_code && localEmp.employee_code && s.employee_code.toUpperCase() === localEmp.employee_code.toUpperCase())
+            );
+            if (!exists) {
+              merged.push(localEmp);
+            }
+          }
+          this.setStoredData(`pilin_employees_${business_id}`, merged);
+          return applyFilters(merged);
+        }
+      } catch {
+        // Fallback to client / localStorage below
+      }
     }
 
-    // Try fetching from Supabase for live multi-device sync
+    if (stored.length > 0) {
+      return applyFilters(stored);
+    }
+
+    // Try fetching directly from Supabase client if server action failed
     try {
       const supabase = createClient();
       const { data: emps, error } = await supabase
@@ -381,18 +448,7 @@ export class PeopleRepository {
         }));
 
         this.setStoredData(`pilin_employees_${business_id}`, mapped);
-        return mapped;
-      }
-    } catch {
-      // Fallback
-    }
-
-    // Try fetching from persistent server action first
-    try {
-      const serverEmps = await getLiveEmployeesAction(business_id);
-      if (serverEmps && serverEmps.length > 0) {
-        this.setStoredData(`pilin_employees_${business_id}`, serverEmps);
-        return serverEmps;
+        return applyFilters(mapped);
       }
     } catch {
       // Fallback
@@ -693,9 +749,13 @@ export class PeopleRepository {
 
   static async deleteEmployee(id: string, business_id: string): Promise<boolean> {
     const current = await this.listEmployees(business_id);
+    const target = current.find(e => e.id === id);
     const updated = current.filter(e => e.id !== id);
     this.mockEmployees = updated;
     this.setStoredData(`pilin_employees_${business_id}`, updated);
+    try {
+      await deleteLiveEmployeeAction(id, business_id, target?.employee_code);
+    } catch {}
     return true;
   }
 

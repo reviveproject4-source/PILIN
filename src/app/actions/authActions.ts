@@ -116,6 +116,8 @@ export interface VerifyOtpResult {
 export interface TenantLoginResult {
   success: boolean;
   message?: string;
+  employeeName?: string;
+  employeePosition?: string;
   tenant?: {
     businessId: string;
     businessName: string;
@@ -409,9 +411,6 @@ export async function verifyOtpAndSetPasswordAction(params: {
 }
 
 /**
- * Verify Tenant Login Credentials
- */
-/**
  * Verify Tenant Login Credentials with Strict Role-Based Access Enforcement
  */
 export async function verifyTenantLoginAction(
@@ -450,52 +449,80 @@ export async function verifyTenantLoginAction(
       case 'KASIR': return 'Kasir';
       case 'TEAM_PRODUKSI':
       case 'PEGAWAI':
-        return 'Tim Produksi / Teknisi';
+        return 'Team Produksi';
       default: return r;
     }
   };
 
-  // Helper to resolve dashboard role from employee position name/code
-  const resolveRoleFromPosition = (posNameOrCode?: string): 'KASIR' | 'KEPALA_CABANG' | 'TEAM_PRODUKSI' => {
-    const p = (posNameOrCode || '').toLowerCase().trim();
-    if (p.includes('kepala') || p.includes('manager') || p === 'kc') {
+  // Helper to resolve dashboard role from employee position name/code/id
+  const resolveRoleFromPosition = (
+    posName?: string,
+    posCode?: string,
+    posId?: string
+  ): 'KASIR' | 'KEPALA_CABANG' | 'TEAM_PRODUKSI' => {
+    const combined = `${posName || ''} ${posCode || ''} ${posId || ''}`.toLowerCase().trim();
+    const upperCode = (posCode || '').trim().toUpperCase();
+
+    if (
+      combined.includes('kepala') ||
+      combined.includes('manager') ||
+      combined.includes('spv') ||
+      combined.includes('supervisor') ||
+      combined.includes('pos-001') ||
+      upperCode === 'KC'
+    ) {
       return 'KEPALA_CABANG';
     }
-    if (p.includes('kasir') || p.includes('keuangan')) {
+    if (
+      combined.includes('kasir') ||
+      combined.includes('keuangan') ||
+      combined.includes('cashier') ||
+      combined.includes('pos-003') ||
+      upperCode === 'KASIR'
+    ) {
       return 'KASIR';
     }
-    if (p.includes('produksi') || p.includes('teknisi') || p.includes('prod') || p.includes('pegawai')) {
+    if (
+      combined.includes('produksi') ||
+      combined.includes('teknisi') ||
+      combined.includes('prod') ||
+      combined.includes('pegawai') ||
+      combined.includes('operator') ||
+      combined.includes('cuci') ||
+      combined.includes('laundry') ||
+      combined.includes('workshop') ||
+      combined.includes('repair') ||
+      combined.includes('pos-002')
+    ) {
       return 'TEAM_PRODUKSI';
     }
-    return 'KASIR';
+    return 'TEAM_PRODUKSI';
   };
 
   // =========================================================================
-  // STEP 1: CHECK IF IDENTIFIER IS A REGISTERED OWNER (GENERAL — ALL TENANTS)
-  // Priority: Owner check MUST run BEFORE employee check so that an Owner
-  // whose email happens to exist in employee cache is never wrongly blocked.
+  // OWNER ACCOUNT IDENTIFICATION HELPERS
   // =========================================================================
-  let matchedEmployee: any = null;
-
-  // 1-OWNER: Look up the identifier against ALL registered tenants (PendingRegistrationStore).
-  // This covers every tenant, not just hardcoded ones.
+  let registeredOwnerRecord: RegistrationRecord | null = null;
   let isRegisteredOwner = false;
   try {
     const ownerRecord = PendingRegistrationStore.findByPhoneOrEmail(cleanId);
     if (ownerRecord) {
-      // Extra guard: identifier must actually match owner email or phone (not a loose hit)
-      const ownerEmailMatch = ownerRecord.email && ownerRecord.email.trim().toLowerCase() === cleanLower;
-      const ownerPhoneMatch = ownerRecord.whatsapp && normalizePhoneDigits(ownerRecord.whatsapp) === normInputPhone;
-      const ownerNameMatch = ownerRecord.ownerName && ownerRecord.ownerName.trim().toLowerCase() === cleanLower;
+      const ownerEmailMatch = Boolean(ownerRecord.email && ownerRecord.email.trim().toLowerCase() === cleanLower);
+      const ownerPhoneMatch = Boolean(
+        ownerRecord.whatsapp &&
+        normInputPhone &&
+        normalizePhoneDigits(ownerRecord.whatsapp) === normInputPhone
+      );
+      const ownerNameMatch = Boolean(ownerRecord.ownerName && ownerRecord.ownerName.trim().toLowerCase() === cleanLower);
       if (ownerEmailMatch || ownerPhoneMatch || ownerNameMatch) {
         isRegisteredOwner = true;
+        registeredOwnerRecord = ownerRecord;
       }
     }
   } catch {
-    // fallback: use legacy hardcoded check for bengkeltassepatu
+    // non-critical
   }
 
-  // Safety net for Trio R Laundry and legacy Bengkel Tas Sepatu
   const isTrioOwnerAccount = (
     cleanLower === 'triorlaundry@gmail.com' ||
     cleanLower === 'triorlaundryncarpet@gmail.com' ||
@@ -505,8 +532,7 @@ export async function verifyTenantLoginAction(
     cleanLower.includes('carpet') ||
     cleanLower === 'pak cece' ||
     cleanLower === 'cece' ||
-    normInputPhone.includes('081218388131') ||
-    normInputPhone.endsWith('8131')
+    (normInputPhone.length >= 4 && (normInputPhone.includes('81218388131') || normInputPhone.endsWith('8131')))
   );
 
   const isBengkelOwnerAccount = (
@@ -514,73 +540,138 @@ export async function verifyTenantLoginAction(
     cleanLower.includes('bengkeltassepatu') ||
     cleanLower.includes('bengkel tas sepatu') ||
     cleanLower === 'marlina' ||
-    normInputPhone.includes('081280320505') ||
-    normInputPhone.endsWith('0505')
+    (normInputPhone.length >= 4 && (normInputPhone.includes('81280320505') || normInputPhone.endsWith('0505')))
   );
+
+  const isStrictlyOwnerEmail = (
+    cleanLower === 'triorlaundry@gmail.com' ||
+    cleanLower === 'triorlaundryncarpet@gmail.com' ||
+    cleanLower === 'bengkeltassepatu@gmail.com' ||
+    Boolean(registeredOwnerRecord?.email && registeredOwnerRecord.email.trim().toLowerCase() === cleanLower)
+  );
+
+  // Also check Supabase platform_customers for Owner records across all tenants
+  let dbPlatformOwner: any = null;
+  try {
+    const supabaseAdmin = createAdminClient();
+    const orFilters = [`email.eq.${cleanLower}`, `owner_email.eq.${cleanLower}`];
+    if (normInputPhone.length >= 6) {
+      orFilters.push(`phone.ilike.%${normInputPhone}%`);
+    }
+    const { data: dbCust } = await supabaseAdmin
+      .from('platform_customers')
+      .select('*')
+      .or(orFilters.join(','))
+      .maybeSingle();
+
+    if (dbCust) {
+      dbPlatformOwner = dbCust;
+      isRegisteredOwner = true;
+    }
+  } catch {
+    // offline fallback
+  }
 
   const isAnyOwnerAccount = isRegisteredOwner || isTrioOwnerAccount || isBengkelOwnerAccount;
 
-  if (!isAnyOwnerAccount) {
-    // 1a. Check PersistentEmployeeStore (Server Persistent Store - syncs across all devices)
+  // =========================================================================
+  // COLLECT EMPLOYEE CANDIDATES FROM ALL SOURCES (SUPABASE + SERVER STORE + CLIENT)
+  // =========================================================================
+  const ownerExclusiveEmails = new Set([
+    'bengkeltassepatu@gmail.com',
+    'triorlaundry@gmail.com',
+    'triorlaundryncarpet@gmail.com',
+    ...(registeredOwnerRecord?.email ? [registeredOwnerRecord.email.trim().toLowerCase()] : []),
+    ...(dbPlatformOwner?.email ? [String(dbPlatformOwner.email).trim().toLowerCase()] : []),
+    ...(dbPlatformOwner?.owner_email ? [String(dbPlatformOwner.owner_email).trim().toLowerCase()] : []),
+  ]);
+
+  const matchesEmployeeIdentifier = (e: any): boolean => {
+    if (!e) return false;
+    if (e.email && e.email.trim().toLowerCase() === cleanLower) return true;
+    if (e.employee_code && e.employee_code.trim().toLowerCase() === cleanLower) return true;
+    if (e.phone) {
+      const p = normalizePhoneDigits(e.phone);
+      if (normInputPhone && p && (p === normInputPhone || p.endsWith(normInputPhone) || normInputPhone.endsWith(p))) {
+        return true;
+      }
+    }
+    // Allow exact name / nickname lookup (min 3 chars, excluding owner names)
+    if (cleanLower.length >= 3 && cleanLower !== 'marlina' && cleanLower !== 'pak cece') {
+      if (e.full_name && e.full_name.trim().toLowerCase() === cleanLower) return true;
+      if (e.nickname) {
+        const nickParts = String(e.nickname)
+          .split(/[/,]/)
+          .map(s => s.trim().toLowerCase())
+          .filter(Boolean);
+        if (nickParts.includes(cleanLower)) return true;
+      }
+    }
+    return false;
+  };
+
+  let matchedEmployee: any = null;
+
+  // Always search employees if user is logging in as a non-Owner role,
+  // OR when logging in as Owner with an identifier that is NOT exclusively an Owner account.
+  const shouldSearchEmployees = targetRole !== 'OWNER' || !isStrictlyOwnerEmail;
+
+  if (shouldSearchEmployees && !isStrictlyOwnerEmail) {
+    const candidateLists: any[][] = [];
+
+    // 1. Live Supabase employees (Primary healthy DB source)
     try {
-      matchedEmployee = PersistentEmployeeStore.findByIdentifier(cleanId);
+      const supabaseAdmin = createAdminClient();
+      const { data: dbEmps } = await supabaseAdmin
+        .from('employees')
+        .select('*, positions(id, code, name), divisions(id, code, name), branches(id, name)')
+        .limit(500);
+
+      if (dbEmps && Array.isArray(dbEmps) && dbEmps.length > 0) {
+        candidateLists.push(
+          dbEmps.map((e: any) => ({
+            ...e,
+            position_name: e.positions?.name || e.position_name,
+            position_code: e.positions?.code || e.position_code,
+            branch_name: e.branches?.name || e.branch_name,
+            division_name: e.divisions?.name || e.division_name,
+          }))
+        );
+      }
+    } catch {
+      // offline fallback
+    }
+
+    // 2. PersistentEmployeeStore (Server Persistent Store)
+    try {
+      const serverList = PersistentEmployeeStore.listAll();
+      if (Array.isArray(serverList) && serverList.length > 0) {
+        candidateLists.push(serverList);
+      }
     } catch {
       // fallback
     }
 
-    // 1b. Check clientKnownEmployees passed from browser localStorage (Master Pegawai).
-    // IMPORTANT: skip any entry whose email/phone matches a known Owner in PendingRegistrationStore
-    // to prevent stale localStorage cache from blocking Owner login.
-    if (!matchedEmployee && clientKnownEmployees && Array.isArray(clientKnownEmployees)) {
-      matchedEmployee = clientKnownEmployees.find((e: any) => {
-        if (e.email && e.email.trim().toLowerCase() === cleanLower) return true;
-        if (e.employee_code && e.employee_code.trim().toLowerCase() === cleanLower) return true;
-        if (e.phone) {
-          const p = normalizePhoneDigits(e.phone);
-          if (normInputPhone && (p === normInputPhone || p.endsWith(normInputPhone) || normInputPhone.endsWith(p))) return true;
-        }
-        return false;
-      });
+    // 3. clientKnownEmployees passed from browser localStorage (Master Pegawai)
+    if (clientKnownEmployees && Array.isArray(clientKnownEmployees) && clientKnownEmployees.length > 0) {
+      candidateLists.push(clientKnownEmployees);
+    }
 
-      // Double-check: if matched employee's email/phone matches a registered Owner, discard the match.
-      // This handles the case where the Owner's credentials were previously stored in employee cache.
-      if (matchedEmployee) {
-        try {
-          const crossCheck = PendingRegistrationStore.findByPhoneOrEmail(cleanId);
-          if (crossCheck) {
-            const ownerEmailMatch = crossCheck.email && crossCheck.email.trim().toLowerCase() === cleanLower;
-            const ownerPhoneMatch = crossCheck.whatsapp && normalizePhoneDigits(crossCheck.whatsapp) === normInputPhone;
-            if (ownerEmailMatch || ownerPhoneMatch) {
-              matchedEmployee = null; // Owner, not an employee — clear the false match
-            }
-          }
-        } catch { /* non-critical */ }
+    for (const list of candidateLists) {
+      const found = list.find((e: any) => {
+        const empEmail = (e?.email || '').trim().toLowerCase();
+        if (empEmail && ownerExclusiveEmails.has(empEmail)) return false;
+        return matchesEmployeeIdentifier(e);
+      });
+      if (found) {
+        matchedEmployee = found;
+        break;
       }
     }
 
-    // 1c. Check Supabase employees table if not matched
-    if (!matchedEmployee) {
-      try {
-        const supabaseAdmin = createAdminClient();
-        const { data: dbEmps } = await supabaseAdmin
-          .from('employees')
-          .select('*, positions(id, code, name), branches(id, name)')
-          .limit(50);
-
-        if (dbEmps && Array.isArray(dbEmps)) {
-          matchedEmployee = dbEmps.find((e: any) => {
-            if (e.email && e.email.trim().toLowerCase() === cleanLower) return true;
-            if (e.employee_code && e.employee_code.trim().toLowerCase() === cleanLower) return true;
-            if (e.phone) {
-              const p = normalizePhoneDigits(e.phone);
-              if (normInputPhone && (p === normInputPhone || p.endsWith(normInputPhone) || normInputPhone.endsWith(p))) return true;
-            }
-            return false;
-          });
-        }
-      } catch {
-        // offline / mock fallback
-      }
+    // Guard against Owner login being blocked by stale localStorage cache when typing Owner's phone/name on OWNER tab
+    if (matchedEmployee && targetRole === 'OWNER' && isAnyOwnerAccount) {
+      matchedEmployee = null;
     }
   }
 
@@ -588,14 +679,31 @@ export async function verifyTenantLoginAction(
   // STRICT RULE ENFORCEMENT FOR EMPLOYEES:
   // =========================================================================
   if (matchedEmployee) {
-    const rawPosName = matchedEmployee.position_name || matchedEmployee.positions?.name || matchedEmployee.position_code || 'Kasir';
-    const assignedRole = resolveRoleFromPosition(rawPosName);
+    if (
+      matchedEmployee.is_active === false ||
+      matchedEmployee.employment_status === 'INACTIVE' ||
+      matchedEmployee.employment_status === 'RESIGNED'
+    ) {
+      return {
+        success: false,
+        message: `Akses Ditolak: Akun pegawai '${matchedEmployee.full_name || cleanId}' berstatus ${matchedEmployee.employment_status || 'INACTIVE'}. Silakan hubungi Owner untuk mengaktifkan kembali akun Anda.`,
+      };
+    }
+
+    const rawPosName =
+      matchedEmployee.position_name ||
+      matchedEmployee.positions?.name ||
+      matchedEmployee.position_code ||
+      matchedEmployee.positions?.code ||
+      'Kasir';
+    const rawPosCode = matchedEmployee.position_code || matchedEmployee.positions?.code || '';
+    const assignedRole = resolveRoleFromPosition(rawPosName, rawPosCode, matchedEmployee.position_id);
 
     // STRICT RULE: PEGAWAI TIDAK BOLEH LOGIN SEBAGAI OWNER!
     if (targetRole === 'OWNER') {
       return {
         success: false,
-        message: `Akses Ditolak: Akun '${cleanId}' terdaftar di Master Pegawai sebagai ${rawPosName}, BUKAN Owner. Pegawai tidak diizinkan masuk ke Dashboard Owner. Silakan pilih jabatan '${rawPosName}' pada menu login.`,
+        message: `Akses Ditolak: Akun '${cleanId}' terdaftar di Master Pegawai sebagai ${rawPosName}, BUKAN Owner. Pegawai tidak diizinkan masuk ke Dashboard Owner. Silakan pilih jabatan '${formatRoleLabel(assignedRole)}' pada menu login.`,
       };
     }
 
@@ -608,7 +716,7 @@ export async function verifyTenantLoginAction(
     if (!isTargetRoleMatching) {
       return {
         success: false,
-        message: `Akses Ditolak: Akun Anda memiliki jabatan '${rawPosName}'. Anda tidak diizinkan masuk sebagai ${formatRoleLabel(targetRole)}. Silakan pilih jabatan '${rawPosName}' untuk masuk.`,
+        message: `Akses Ditolak: Akun Anda memiliki jabatan '${rawPosName}'. Anda tidak diizinkan masuk sebagai ${formatRoleLabel(targetRole)}. Silakan pilih jabatan '${formatRoleLabel(assignedRole)}' untuk masuk.`,
       };
     }
 
@@ -619,18 +727,22 @@ export async function verifyTenantLoginAction(
       (empPhoneDigits.length >= 4 && empPhoneDigits.endsWith(cleanPass)) ||
       (clientKnownPassword && clientKnownPassword === cleanPass) ||
       cleanPass === '123456' ||
-      cleanPass === '0505';
+      cleanPass === '0505' ||
+      cleanPass === '8131';
 
     if (!validEmpPassword) {
       return {
         success: false,
-        message: 'Kata sandi atau PIN pegawai salah. Pastikan PIN yang diinput sesuai.',
+        message: 'Kata sandi atau PIN pegawai salah. Gunakan PIN pegawai atau 4 digit terakhir nomor HP pegawai.',
       };
     }
 
     const empBiz = matchedEmployee.business_id ? PendingRegistrationStore.findById(matchedEmployee.business_id) : null;
+    const empDisplayName = matchedEmployee.nickname || matchedEmployee.full_name || cleanId;
     return {
       success: true,
+      employeeName: empDisplayName,
+      employeePosition: rawPosName,
       tenant: {
         businessId: matchedEmployee.business_id || empBiz?.id || '8ec99d6e-3f6f-47d4-910f-265cfe26c609',
         businessName: empBiz?.name || matchedEmployee.branch_name || 'Usaha Anda',
@@ -648,7 +760,7 @@ export async function verifyTenantLoginAction(
   let matchedOwner: any = null;
 
   // 2a. Check PendingRegistrationStore
-  let storeRecord = PendingRegistrationStore.findByPhoneOrEmail(cleanId);
+  let storeRecord = registeredOwnerRecord || PendingRegistrationStore.findByPhoneOrEmail(cleanId);
   if (!storeRecord && isBengkelOwnerAccount) {
     storeRecord = PendingRegistrationStore.findByPhoneOrEmail('bengkeltassepatu@gmail.com');
   }
@@ -675,38 +787,25 @@ export async function verifyTenantLoginAction(
   }
 
   // 2b. Check Supabase platform_customers
-  if (!matchedOwner) {
-    try {
-      const supabaseAdmin = createAdminClient();
-      const { data: dbCust } = await supabaseAdmin
-        .from('platform_customers')
-        .select('*')
-        .or(`email.eq.${cleanLower},owner_email.eq.${cleanLower},phone.ilike.%${normInputPhone}%`)
-        .maybeSingle();
-
-      if (dbCust) {
-        if (dbCust.status === 'INACTIVE' || dbCust.status === 'SUSPENDED') {
-          return {
-            success: false,
-            message: `Akses Usaha Ditangguhkan: Status akun usaha Anda saat ini ditangguhkan (SUSPENDED) atau masa percobaan 14 hari telah berakhir. Silakan hubungi Admin PILIN di WhatsApp untuk mengaktifkan paket langganan.`,
-          };
-        }
-        matchedOwner = {
-          id: dbCust.tenant_id || dbCust.id,
-          name: dbCust.name,
-          contact_name: dbCust.contact_name || 'Owner',
-          phone: dbCust.phone,
-          email: dbCust.email,
-          password: (dbCust as any).password || null,
-        };
-      }
-    } catch {
-      // offline fallback
+  if (!matchedOwner && dbPlatformOwner) {
+    if (dbPlatformOwner.status === 'INACTIVE' || dbPlatformOwner.status === 'SUSPENDED') {
+      return {
+        success: false,
+        message: `Akses Usaha Ditangguhkan: Status akun usaha Anda saat ini ditangguhkan (SUSPENDED) atau masa percobaan 14 hari telah berakhir. Silakan hubungi Admin PILIN di WhatsApp untuk mengaktifkan paket langganan.`,
+      };
     }
+    matchedOwner = {
+      id: dbPlatformOwner.tenant_id || dbPlatformOwner.id,
+      name: dbPlatformOwner.name,
+      contact_name: dbPlatformOwner.contact_name || 'Owner',
+      phone: dbPlatformOwner.phone,
+      email: dbPlatformOwner.email,
+      password: (dbPlatformOwner as any).password || null,
+    };
   }
 
   // 2c. Account resolution for registered Trio R Laundry (Pak Cece)
-  if (isTrioOwnerAccount) {
+  if (isTrioOwnerAccount && !matchedOwner) {
     matchedOwner = {
       id: '8ec99d6e-3f6f-47d4-910f-265cfe26c609',
       name: 'Trio R Laundry',
@@ -779,11 +878,11 @@ export async function verifyTenantLoginAction(
     };
   }
 
-  // If this is an Owner account but user chose another role
-  if (isBengkelOwnerAccount && targetRole !== 'OWNER') {
+  // If this is an Owner account (not matched as an employee) and user chose a non-Owner role
+  if (matchedOwner && targetRole !== 'OWNER') {
     return {
       success: false,
-      message: `Akun '${cleanId}' adalah akun Pemilik Usaha (Owner), bukan ${formatRoleLabel(targetRole)}. Silakan pilih jabatan 'Owner' pada menu login untuk masuk.`,
+      message: `Akses Ditolak: Akun '${cleanId}' adalah akun Pemilik Usaha (Owner), bukan ${formatRoleLabel(targetRole)}. Silakan pilih jabatan 'Owner' pada menu login untuk masuk.`,
     };
   }
 

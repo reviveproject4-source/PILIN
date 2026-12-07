@@ -153,7 +153,7 @@ export function LoginGate({
         return; // STRICT STOP: Do NOT proceed!
       }
 
-      if (verifyRes.tenant && selectedRole === 'OWNER') {
+      if (verifyRes.tenant) {
         TenantService.completeOnboarding({
           businessId: verifyRes.tenant.businessId,
           businessName: verifyRes.tenant.businessName,
@@ -167,7 +167,7 @@ export function LoginGate({
       setLoginLoading(false);
       const finalUserName = selectedRole === 'OWNER'
         ? (verifyRes.tenant?.ownerName || cleanUsername)
-        : cleanUsername;
+        : (verifyRes.employeeName || cleanUsername);
       onLoginSuccess(selectedRole, finalUserName, false);
     } catch (err: any) {
       setLoginLoading(false);
