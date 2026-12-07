@@ -5110,6 +5110,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
           onClose={() => setShowHistoryModal(false)}
           onPrint={t => { setShowHistoryModal(false); setActiveReceiptTrx(t); }}
           onWa={t => handleSendDirectWaReceipt(t)}
+          customerIdFor={phone => customerList.find(c => samePhone(c.phone, phone))?.id || ''}
         />
       )}
 

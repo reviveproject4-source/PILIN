@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { normalizePhoneNumber } from '@/lib/normalizePhoneNumber';
 import { X, FileText, Search, Printer, Send, Wallet, CheckCircle2, ChevronLeft, ChevronRight, HandCoins } from 'lucide-react';
 import {
   type SettleableTrx, type SettleMethod,
-  needsAction, trxState, remainingOf, pickupItems, pickupProgress, isPaid,
+  trxState, remainingOf, pickupItems, pickupProgress, isPaid,
 } from '@/domains/commerce/settlement';
 
 export interface BoardTrx extends SettleableTrx {
@@ -12,6 +13,7 @@ export interface BoardTrx extends SettleableTrx {
   phone: string;
   time: string;
   date?: string;
+  estimatedCompletion?: string;
   method: string;
 }
 
@@ -28,6 +30,28 @@ function sameDay(d: string | undefined, now: Date): boolean {
   if (!d) return false;
   const dt = new Date(d);
   return dt.getFullYear() === now.getFullYear() && dt.getMonth() === now.getMonth() && dt.getDate() === now.getDate();
+}
+
+/** Nominal yang sudah dibayar pada nota. */
+function paidAmount(t: SettleableTrx): number {
+  return Math.max(0, (t.total || 0) - remainingOf(t));
+}
+
+type SearchField = 'SEMUA' | 'NAMA' | 'TELP';
+
+function matchesSearch(t: BoardTrx, customerId: string, field: SearchField, raw: string): boolean {
+  const term = raw.trim().toLowerCase();
+  if (!term) return true;
+  const digits = term.replace(/\D/g, '');
+  const phoneDigits = (t.phone || '').replace(/\D/g, '');
+  const phoneMatch = !!digits && (phoneDigits.includes(digits) || phoneDigits.includes(normalizePhoneNumber(term)));
+  const nameMatch = (t.customer || '').toLowerCase().includes(term);
+  if (field === 'NAMA') return nameMatch;
+  if (field === 'TELP') return phoneMatch;
+  return nameMatch || phoneMatch
+    || t.id.toLowerCase().includes(term)
+    || customerId.toLowerCase().includes(term)
+    || (t.service || '').toLowerCase().includes(term);
 }
 
 function StateBadge({ trx }: { trx: SettleableTrx }) {
@@ -51,28 +75,38 @@ function StateBadge({ trx }: { trx: SettleableTrx }) {
 type RekapFilter = 'SEMUA' | 'HARI_INI' | 'BELUM_LUNAS' | 'BELUM_DIAMBIL';
 
 export function RekapTransaksiModal<T extends BoardTrx>({
-  transactions, onClose, onPrint, onWa,
+  transactions, onClose, onPrint, onWa, customerIdFor,
 }: {
   transactions: T[];
   onClose: () => void;
+  /** ID konsumen berdasarkan nomor HP (kosong bila belum terdaftar). */
+  customerIdFor: (phone: string) => string;
   onPrint: (t: T) => void;
   onWa: (t: T) => void;
 }) {
   const [filter, setFilter] = useState<RekapFilter>('SEMUA');
   const [q, setQ] = useState('');
+  const [field, setField] = useState<SearchField>('SEMUA');
 
   const rows = useMemo(() => {
     const now = new Date();
-    const term = q.trim().toLowerCase();
     return transactions.filter(t => {
       const s = trxState(t);
       if (filter === 'HARI_INI' && !sameDay(t.date, now)) return false;
       if (filter === 'BELUM_LUNAS' && s !== 'DP') return false;
       if (filter === 'BELUM_DIAMBIL' && s !== 'MENUNGGU_DIAMBIL') return false;
-      if (term && !(`${t.id} ${t.customer} ${t.phone} ${t.service}`.toLowerCase().includes(term))) return false;
-      return true;
+      return matchesSearch(t, customerIdFor(t.phone), field, q);
     });
-  }, [transactions, filter, q]);
+  }, [transactions, filter, q, field, customerIdFor]);
+
+  const summary = useMemo(() => {
+    const active = rows.filter(t => t.status !== 'CANCELLED');
+    return {
+      count: rows.length,
+      total: active.reduce((a, t) => a + (t.total || 0), 0),
+      sisa: active.reduce((a, t) => a + remainingOf(t), 0),
+    };
+  }, [rows]);
 
   const chips: Array<[RekapFilter, string]> = [
     ['SEMUA', 'Semua'], ['HARI_INI', 'Hari ini'], ['BELUM_LUNAS', 'Belum lunas'], ['BELUM_DIAMBIL', 'Belum diambil'],
@@ -91,14 +125,27 @@ export function RekapTransaksiModal<T extends BoardTrx>({
           </button>
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            placeholder="Cari nama, nomor HP, atau nomor nota"
-            className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
-          />
+        <div className="flex gap-2">
+          <select
+            value={field}
+            onChange={e => setField(e.target.value as SearchField)}
+            aria-label="Cari berdasarkan"
+            className="shrink-0 px-2 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm font-bold text-slate-900 dark:text-white"
+          >
+            <option value="SEMUA">Semua</option>
+            <option value="NAMA">Nama pelanggan</option>
+            <option value="TELP">No. telp</option>
+          </select>
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              inputMode={field === 'TELP' ? 'tel' : 'text'}
+              placeholder={field === 'NAMA' ? 'Ketik nama pelanggan' : field === 'TELP' ? 'Ketik no. telp (boleh sebagian)' : 'Ketik nama, no. telp, atau no. nota'}
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -118,7 +165,13 @@ export function RekapTransaksiModal<T extends BoardTrx>({
           ))}
         </div>
 
-        <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+        <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-4 gap-y-0.5">
+          <span>{summary.count} nota</span>
+          <span>Total {rp(summary.total)}</span>
+          {summary.sisa > 0 && <span className="text-amber-600 dark:text-amber-400">Belum dibayar {rp(summary.sisa)}</span>}
+        </div>
+
+        <div className="space-y-2 max-h-[58vh] overflow-y-auto">
           {rows.length === 0 ? (
             <div className="p-6 text-center text-slate-400 text-xs">Tidak ada transaksi yang cocok.</div>
           ) : rows.map(t => (
@@ -126,14 +179,21 @@ export function RekapTransaksiModal<T extends BoardTrx>({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-bold text-slate-900 dark:text-white break-words">{t.customer}</div>
-                  <div className="text-[11px] text-slate-500 font-mono">{t.id} · {t.phone}</div>
-                  <div className="text-[11px] text-slate-500">{t.service} ({t.qty}x)</div>
-                  <div className="text-[11px] text-slate-500">{[formatDate(t.date), t.time].filter(Boolean).join(' · ')}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">ID {customerIdFor(t.phone) || '-'}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">{t.phone}</div>
                 </div>
                 <div className="text-right shrink-0 space-y-1">
-                  <div className="font-extrabold text-slate-900 dark:text-white">{rp(t.total)}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">{t.id}</div>
                   <StateBadge trx={t} />
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] border-t border-slate-200 dark:border-slate-800 pt-2">
+                <div><span className="text-slate-500">Tanggal masuk</span><div className="font-bold text-slate-900 dark:text-white">{[formatDate(t.date), t.time].filter(Boolean).join(' · ') || '-'}</div></div>
+                <div><span className="text-slate-500">Tanggal selesai</span><div className="font-bold text-slate-900 dark:text-white">{formatDate(t.estimatedCompletion) || '-'}</div></div>
+                <div><span className="text-slate-500">Nominal nota</span><div className="font-extrabold text-slate-900 dark:text-white">{rp(t.total)}</div></div>
+                <div><span className="text-slate-500">Dibayar{isPaid(t) ? '' : ' (DP)'}</span><div className="font-extrabold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
+                {!isPaid(t) && <div className="col-span-2"><span className="text-slate-500">Sisa tagihan</span><div className="font-extrabold text-amber-600 dark:text-amber-400">{rp(remainingOf(t))}</div></div>}
+                <div className="col-span-2 text-slate-500">{t.service} ({t.qty}x)</div>
               </div>
               <div className="flex items-center gap-2">
                 <button onClick={() => onPrint(t)} className="px-2.5 py-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer">
@@ -168,10 +228,11 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [q, setQ] = useState('');
 
-  const todo = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    return transactions.filter(t => needsAction(t) && (!term || `${t.id} ${t.customer} ${t.phone}`.toLowerCase().includes(term)));
-  }, [transactions, q]);
+  // Semua nota tetap terlihat (termasuk yang sudah lunas dan selesai diambil)
+  const todo = useMemo(
+    () => transactions.filter(t => t.status !== 'CANCELLED' && matchesSearch(t, '', 'SEMUA', q)),
+    [transactions, q],
+  );
 
   const selected = selectedId ? transactions.find(t => t.id === selectedId) || null : null;
 
@@ -219,7 +280,7 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
             <div className="space-y-2 max-h-[60vh] overflow-y-auto">
               {todo.length === 0 ? (
                 <div className="p-6 text-center text-slate-400 text-xs">
-                  Tidak ada nota yang menunggu pelunasan atau pengambilan.
+                  Belum ada nota yang cocok.
                 </div>
               ) : todo.map(t => (
                 <button
