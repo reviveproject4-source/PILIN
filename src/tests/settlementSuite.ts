@@ -75,5 +75,26 @@ t('nota dibatalkan: status DIBATALKAN, tidak butuh tindakan', () => {
   const n = { ...dp(), status: 'CANCELLED' }; eq(trxState(n), 'DIBATALKAN'); eq(needsAction(n), false);
 });
 
+const nanti = (): SettleableTrx => ({
+  id: 'NT1', total: 80000, service: 'Cuci + Setrika', qty: 2, payment_type: 'DP', pay_on_pickup: true, dp_amount: 0, remaining_amount: 80000,
+  status: 'DP_PAID', pickup_tracked: true, items: [{ id: 'a', service: 'Cuci', qty: 1 }, { id: 'b', service: 'Setrika', qty: 1 }],
+});
+t('bayar saat diambil: sisa = total, belum lunas', () => { eq(remainingOf(nanti()), 80000); eq(trxState(nanti()), 'DP'); });
+t('bayar saat diambil: barang boleh dicentang sebelum bayar (bayar saat serah-terima)', () => {
+  const r = setPickedUp(nanti(), 'a', true); eq(r.ok, true);
+});
+t('bayar saat diambil: semua dicentang tapi belum bayar -> tetap butuh tindakan (belum selesai)', () => {
+  let cur = nanti();
+  for (const k of ['a', 'b']) { const p = setPickedUp(cur, k, true); if (!p.ok) throw new Error(p.error); cur = p.trx; }
+  eq(trxState(cur), 'DP'); eq(needsAction(cur), true);
+});
+t('bayar saat diambil: bayar Transfer setelah diserahkan -> SELESAI', () => {
+  let cur = nanti();
+  for (const k of ['a', 'b']) { const p = setPickedUp(cur, k, true); if (!p.ok) throw new Error(p.error); cur = p.trx; }
+  const r = settle(cur, 'QRIS_TRANSFER', NOW); if (!r.ok) throw new Error(r.error);
+  eq(trxState(r.trx), 'SELESAI'); eq(r.trx.remaining_amount, 0); eq(r.trx.settle_method, 'QRIS_TRANSFER');
+});
+t('nota DP biasa tetap wajib lunas dulu sebelum diserahkan', () => { eq(setPickedUp(dp(), 'a', true).ok, false); });
+
 console.log(`\n${pass}/${pass + fail} lulus`);
 process.exit(fail === 0 ? 0 : 1);

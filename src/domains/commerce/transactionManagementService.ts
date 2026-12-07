@@ -17,6 +17,7 @@ export interface RegularTransactionItem {
   remaining_deposit_balance?: number;
   total: number;
   payment_type: 'LUNAS' | 'DP';
+  pay_on_pickup?: boolean;
   dp_amount?: number;
   remaining_amount?: number;
   method: 'CASH' | 'QRIS_TRANSFER' | 'DEPOSIT';

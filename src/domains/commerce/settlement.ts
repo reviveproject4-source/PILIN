@@ -4,7 +4,8 @@
  *
  * Aturan (disetujui Mami Lina):
  * - Sisa tagihan dibayar Tunai atau Transfer.
- * - Barang hanya boleh ditandai "sudah diambil" setelah nota lunas.
+ * - Barang hanya boleh ditandai "sudah diambil" setelah nota lunas,
+ *   kecuali nota "bayar saat diambil" (dibayar ketika barang diserahkan).
  * - Boleh mengambil sebagian layanan; nota baru selesai saat semua layanan diambil.
  * - Nota lama (dibuat sebelum fitur ini) yang sudah lunas dianggap sudah diambil.
  */
@@ -18,6 +19,8 @@ export interface SettleableTrx {
   service: string;
   qty: number;
   payment_type?: 'LUNAS' | 'DP';
+  /** Bayar saat diambil: belum ada DP, tagihan dibayar ketika barang diserahkan. */
+  pay_on_pickup?: boolean;
   dp_amount?: number;
   remaining_amount?: number;
   status: string;
@@ -93,7 +96,7 @@ export function settle<T extends SettleableTrx>(trx: T, method: SettleMethod, no
 
 export function setPickedUp<T extends SettleableTrx>(trx: T, key: string, value: boolean): SettleResult<T> {
   if (trx.status === 'CANCELLED') return { ok: false, error: 'Nota ini sudah dibatalkan.' };
-  if (!isPaid(trx)) return { ok: false, error: 'Lunasi sisa tagihan dulu sebelum barang diserahkan.' };
+  if (!isPaid(trx) && !trx.pay_on_pickup) return { ok: false, error: 'Lunasi sisa tagihan dulu sebelum barang diserahkan.' };
   if (!pickupItems(trx).some(it => it.key === key)) return { ok: false, error: 'Layanan tidak ditemukan pada nota ini.' };
   return { ok: true, trx: { ...trx, pickup_tracked: true, picked_up: { ...(trx.picked_up || {}), [key]: value } } };
 }

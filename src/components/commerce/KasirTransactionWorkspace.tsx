@@ -82,6 +82,7 @@ interface TransactionRecord {
   remaining_deposit_balance?: number;
   total: number;
   payment_type?: 'LUNAS' | 'DP';
+  pay_on_pickup?: boolean;
   dp_amount?: number;
   remaining_amount?: number;
   method: 'CASH' | 'QRIS_TRANSFER' | 'DEPOSIT';
@@ -593,7 +594,7 @@ export function KasirTransactionWorkspace({
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
   // Payment & DP State
-  const [paymentType, setPaymentType] = useState<'LUNAS' | 'DP'>('LUNAS');
+  const [paymentType, setPaymentType] = useState<'LUNAS' | 'DP' | 'NANTI'>('LUNAS');
   const [dpAmount, setDpAmount] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QRIS_TRANSFER'>('CASH');
 
@@ -715,7 +716,9 @@ export function KasirTransactionWorkspace({
 
   const finalDpAmount = paymentType === 'LUNAS' || payableBillAfterDeposit === 0
     ? payableBillAfterDeposit
-    : (dpAmount === '' ? 0 : Number(dpAmount));
+    : paymentType === 'NANTI'
+      ? 0
+      : (dpAmount === '' ? 0 : Number(dpAmount));
   const remainingAmount = Math.max(0, payableBillAfterDeposit - finalDpAmount);
 
   const handlePromoBasicChange = (promoId: string) => {
@@ -1123,13 +1126,14 @@ export function KasirTransactionWorkspace({
     const remainingDepositBal = Math.max(0, customerDepositBalance - depositUsed);
 
     const isFullyPaidByDeposit = depositUsed > 0 && payableAfterDeposit === 0;
-    const effectivePaymentType = isFullyPaidByDeposit ? 'LUNAS' : paymentType;
+    const payOnPickup = !isFullyPaidByDeposit && paymentType === 'NANTI';
+    const effectivePaymentType: 'LUNAS' | 'DP' = isFullyPaidByDeposit ? 'LUNAS' : (paymentType === 'NANTI' ? 'DP' : paymentType);
     const effectivePaymentMethod = isFullyPaidByDeposit ? 'DEPOSIT' : paymentMethod;
 
-    const computedDp = effectivePaymentType === 'LUNAS' ? payableAfterDeposit : (Number(dpAmount) || 0);
+    const computedDp = effectivePaymentType === 'LUNAS' ? payableAfterDeposit : payOnPickup ? 0 : (Number(dpAmount) || 0);
     const computedRemaining = Math.max(0, payableAfterDeposit - computedDp);
 
-    if (effectivePaymentType === 'DP' && computedDp <= 0 && payableAfterDeposit > 0) {
+    if (effectivePaymentType === 'DP' && !payOnPickup && computedDp <= 0 && payableAfterDeposit > 0) {
       setFeedback({ type: 'error', text: 'Silakan masukkan nominal DP (Uang Muka) lebih besar dari 0.' });
       return;
     }
@@ -1169,6 +1173,7 @@ export function KasirTransactionWorkspace({
       remaining_deposit_balance: (customerDepositBalance > 0 || depositUsed > 0) ? remainingDepositBal : undefined,
       total: finalTotal,
       payment_type: effectivePaymentType,
+      pay_on_pickup: payOnPickup || undefined,
       dp_amount: computedDp,
       remaining_amount: computedRemaining,
       method: effectivePaymentMethod,
@@ -1205,6 +1210,7 @@ export function KasirTransactionWorkspace({
         remaining_deposit_balance: (customerDepositBalance > 0 || depositUsed > 0) ? remainingDepositBal : undefined,
         total: finalTotal,
         payment_type: effectivePaymentType,
+        pay_on_pickup: payOnPickup || undefined,
         dp_amount: computedDp,
         remaining_amount: computedRemaining,
         method: effectivePaymentMethod,
@@ -1339,6 +1345,8 @@ export function KasirTransactionWorkspace({
 
     const paymentFeedback = paymentType === 'LUNAS'
       ? `LUNAS (Rp ${finalTotal.toLocaleString('id-ID')})`
+      : payOnPickup
+      ? `BAYAR SAAT DIAMBIL (Rp ${computedRemaining.toLocaleString('id-ID')})`
       : `DP Rp ${computedDp.toLocaleString('id-ID')} (Sisa: Rp ${computedRemaining.toLocaleString('id-ID')})`;
 
     setFeedback({
@@ -1662,8 +1670,8 @@ export function KasirTransactionWorkspace({
 
     const paymentLines = trx.payment_type === 'DP'
       ? `${subtotalText}Total Tagihan : Rp ${trx.total.toLocaleString('id-ID')}${depositDeductionText}
-DP Diterima   : Rp ${(trx.dp_amount || 0).toLocaleString('id-ID')} (${trx.method})
-SISA TAGIHAN  : Rp ${(trx.remaining_amount || 0).toLocaleString('id-ID')} (Pelunasan saat pengambilan)${pointsEarnedText}${remainingDepositText}`
+${trx.pay_on_pickup ? 'Pembayaran    : BAYAR SAAT DIAMBIL' : `DP Diterima   : Rp ${(trx.dp_amount || 0).toLocaleString('id-ID')} (${trx.method})`}
+SISA TAGIHAN  : Rp ${(trx.remaining_amount || 0).toLocaleString('id-ID')} (${trx.pay_on_pickup ? 'Dibayar saat barang diambil' : 'Pelunasan saat pengambilan'})${pointsEarnedText}${remainingDepositText}`
       : `${subtotalText}Total Tagihan : Rp ${trx.total.toLocaleString('id-ID')}${depositDeductionText}
 Pembayaran    : ${methodDisplay}${pointsEarnedText}${remainingDepositText}`;
 
@@ -3692,8 +3700,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                       {activeReceiptTrx.payment_type === 'DP' ? (
                         <>
                           <div className="flex justify-between text-[10px] text-emerald-800 font-bold">
-                            <span>DP DITERIMA:</span>
-                            <span>Rp {(activeReceiptTrx.dp_amount || 0).toLocaleString('id-ID')} ({activeReceiptTrx.method})</span>
+                            <span>{activeReceiptTrx.pay_on_pickup ? 'PEMBAYARAN:' : 'DP DITERIMA:'}</span>
+                            <span>{activeReceiptTrx.pay_on_pickup ? 'BAYAR SAAT DIAMBIL' : `Rp ${(activeReceiptTrx.dp_amount || 0).toLocaleString('id-ID')} (${activeReceiptTrx.method})`}</span>
                           </div>
                           <div className="flex justify-between text-[10px] text-amber-900 font-bold bg-amber-50 px-1 py-0.5 rounded border border-amber-200">
                             <span>SISA TAGIHAN:</span>
@@ -4585,8 +4593,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                   <span>Pembayaran &amp; DP (Uang Muka)</span>
                 </div>
 
-                {/* Toggle Pembayaran: LUNAS vs DP */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* Toggle Pembayaran: LUNAS vs DP vs Bayar Saat Diambil */}
+                <div className="grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -4618,7 +4626,28 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                   >
                     DP (Uang Muka)
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaymentType('NANTI');
+                      setDpAmount('');
+                    }}
+                    className={`py-2.5 rounded-xl font-bold text-xs transition-all border ${
+                      paymentType === 'NANTI'
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    Bayar Saat Diambil
+                  </button>
                 </div>
+
+                {paymentType === 'NANTI' && (
+                  <div className="p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-xl text-xs font-bold text-blue-900 dark:text-blue-200">
+                    Belum ada pembayaran sekarang. Tagihan dibayar saat barang diantar kembali, lewat menu Pelunasan &amp; Pengambilan di Beranda.
+                  </div>
+                )}
 
                 {/* DP Input & Quick Percentage Buttons */}
                 {paymentType === 'DP' && (
@@ -4852,8 +4881,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                   </div>
                 )}
 
-                {/* Metode Pembayaran: Tunai vs QRIS */}
-                <div>
+                {/* Metode Pembayaran: Tunai vs QRIS (disembunyikan untuk Bayar Saat Diambil) */}
+                <div className={paymentType === 'NANTI' ? 'hidden' : undefined}>
                   <label className="text-xs font-medium text-slate-700 dark:text-slate-400 block mb-1">
                     Metode Pembayaran ({paymentType === 'DP' ? 'Uang Muka' : 'Pelunasan'}):
                   </label>
@@ -4933,6 +4962,11 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                       <span className="px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
                         LUNAS (SALDO DEPOSIT)
                       </span>
+                    </div>
+                  ) : paymentType === 'NANTI' ? (
+                    <div className="flex justify-between items-center text-xs text-blue-800 dark:text-blue-300 font-black pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                      <span>BAYAR SAAT DIAMBIL:</span>
+                      <span className="text-base">Rp {remainingAmount.toLocaleString('id-ID')}</span>
                     </div>
                   ) : paymentType === 'DP' ? (
                     <>
