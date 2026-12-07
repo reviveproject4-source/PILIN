@@ -2571,7 +2571,6 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                     <th className="p-3">No. WhatsApp</th>
                     {isLoyaltyActive && <th className="p-3">Poin Loyalty</th>}
                     <th className="p-3">Kunjungan Terakhir</th>
-                    <th className="p-3 text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
@@ -2583,24 +2582,6 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                         <td className="p-3 font-bold text-purple-600 dark:text-purple-400">{c.loyaltyPoints ?? 0} Pts</td>
                       )}
                       <td className="p-3 font-mono text-slate-500 dark:text-slate-400">{c.lastVisit}</td>
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setWaSelectedCustomerId(c.id);
-                              setWaTargetName(c.name);
-                              setWaTargetPhone(c.phone);
-                              updateWaTemplateText(c.name, waCategory);
-                              setActiveBottomNav('CRM');
-                            }}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-[11px] flex items-center gap-1 shadow-sm cursor-pointer"
-                          >
-                            <MessageSquare className="w-3 h-3" />
-                            <span>WA</span>
-                          </button>
-                        </div>
-                      </td>
                     </tr>
                   ))}
                 </tbody>

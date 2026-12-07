@@ -35,6 +35,7 @@ export function DataImportExportManager({
   onCatalogImportSuccess,
 }: DataImportExportManagerProps) {
   const [activeTab, setActiveTab] = useState<'CUSTOMER' | 'CATALOG'>(defaultTab);
+  const [savedCustomerSearch, setSavedCustomerSearch] = useState('');
 
   useEffect(() => {
     if (defaultTab) {
@@ -960,6 +961,63 @@ export function DataImportExportManager({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* DAFTAR PELANGGAN TERSIMPAN (agar Owner bisa melihat siapa saja yang sudah masuk) */}
+          <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#2563EB]" />
+                <span>Daftar Pelanggan Tersimpan ({currentCustomers.length})</span>
+              </h2>
+            </div>
+            <input
+              value={savedCustomerSearch}
+              onChange={e => setSavedCustomerSearch(e.target.value)}
+              placeholder="Cari nama atau no. WhatsApp"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-slate-900 dark:text-white"
+            />
+            {(() => {
+              const term = savedCustomerSearch.trim().toLowerCase();
+              const digits = term.replace(/\D/g, '');
+              const filtered = currentCustomers.filter(c =>
+                !term
+                || (c.name || '').toLowerCase().includes(term)
+                || (!!digits && (c.phone || '').replace(/\D/g, '').includes(digits))
+              );
+              const shown = filtered.slice(0, 200);
+              return (
+                <>
+                  <div className="text-[11px] font-bold text-slate-500">
+                    {filtered.length} pelanggan{term ? ' cocok' : ''}{filtered.length > shown.length ? ` (menampilkan ${shown.length} pertama, gunakan pencarian)` : ''}
+                  </div>
+                  <div className="max-h-96 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold sticky top-0">
+                        <tr>
+                          <th className="p-3">No</th>
+                          <th className="p-3">Nama</th>
+                          <th className="p-3">No. WhatsApp</th>
+                          <th className="p-3">Alamat</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {shown.length === 0 ? (
+                          <tr><td colSpan={4} className="p-4 text-center text-slate-400">Belum ada pelanggan yang cocok.</td></tr>
+                        ) : shown.map((c, i) => (
+                          <tr key={c.id}>
+                            <td className="p-3 text-slate-500">{i + 1}</td>
+                            <td className="p-3 font-bold text-slate-900 dark:text-white">{c.name}</td>
+                            <td className="p-3 font-mono text-slate-700 dark:text-slate-300">{c.phone}</td>
+                            <td className="p-3 text-slate-600 dark:text-slate-400 max-w-[10rem] truncate">{c.address || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* TEMPLATE & EKSPOR PELANGGAN */}
