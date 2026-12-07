@@ -43,6 +43,8 @@ interface KasirTransactionWorkspaceProps {
   actorName?: string;
   isDemo?: boolean;
   onLogout?: () => void;
+  /** Impor/ekspor data pelanggan massal. Hanya Dashboard Owner; kasir/pegawai lain hanya menambah satu per satu. */
+  allowBulkCustomerData?: boolean;
 }
 
 export interface PosOrderItem {
@@ -118,6 +120,7 @@ export function KasirTransactionWorkspace({
   actorName = 'Kasir',
   isDemo = false,
   onLogout,
+  allowBulkCustomerData = false,
 }: KasirTransactionWorkspaceProps) {
   const { theme, setTheme } = useTheme();
   
@@ -1419,6 +1422,7 @@ export function KasirTransactionWorkspace({
   const csvInputRef = useRef<HTMLInputElement>(null);
 
   const handleDownloadCustomerTemplate = () => {
+    if (!allowBulkCustomerData) return;
     const csvContent = 'Nama Pelanggan,Nomor WhatsApp,Email,Alamat\n' +
       'Bapak Budi Santoso,08123456789,budi@email.com,Jl. Merdeka No. 10\n' +
       'Ibu Siti Rahma,08198765432,siti@email.com,Jl. Sudirman No. 5\n' +
@@ -1440,6 +1444,7 @@ export function KasirTransactionWorkspace({
   };
 
   const handleExportCustomersToCsv = () => {
+    if (!allowBulkCustomerData) return;
     if (customerList.length === 0) {
       setFeedback({ type: 'error', text: 'Belum ada data pelanggan untuk diunduh.' });
       return;
@@ -1467,6 +1472,7 @@ export function KasirTransactionWorkspace({
   };
 
   const handleImportCsvCustomers = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!allowBulkCustomerData) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -1919,6 +1925,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {allowBulkCustomerData && (
                   <button
                     type="button"
                     onClick={() => setShowImportExportModal(true)}
@@ -1927,6 +1934,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                   >
                     <span>📊 Impor / Ekspor</span>
                   </button>
+                  )}
 
                   <div className="inline-flex rounded-lg p-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
                     <button
@@ -2375,7 +2383,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
       {/* TAB 3: DATABASE PELANGGAN */}
       {activeBottomNav === 'KONSUMEN' && (
         <div className="space-y-6">
-          {/* BAR AKSI: IMPORT & EXPORT EXCEL/CSV MASSAL */}
+          {/* BAR AKSI: IMPORT & EXPORT EXCEL/CSV MASSAL (hanya Dashboard Owner) */}
+          {allowBulkCustomerData && (
           <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Users className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
@@ -2432,6 +2441,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
               </button>
             </div>
           </div>
+          )}
 
           <form onSubmit={handleAddCustomer} className="bg-slate-50 dark:bg-slate-950 p-5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-4">
             <h3 className="text-sm font-bold text-[#F26522] flex items-center gap-2">
@@ -5239,7 +5249,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
       )}
 
       {/* MODAL: PUSAT IMPOR & EKSPOR PELANGGAN / LAYANAN */}
-      {showImportExportModal && (
+      {allowBulkCustomerData && showImportExportModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in duration-150">
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 shrink-0">

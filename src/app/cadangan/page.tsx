@@ -6,6 +6,7 @@
  * Kunci yang memuat kata sandi tidak pernah diikutkan.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { restoreSessionAction } from '@/app/actions/authActions';
 
 const isSecretKey = (k: string) => /pwd|password|pin|token|secret|otp/i.test(k);
 const isPilinKey = (k: string) => k.startsWith('pilin_') && !isSecretKey(k);
@@ -39,9 +40,20 @@ export default function CadanganPage() {
   const [msg, setMsg] = useState('');
   const [pendingRestore, setPendingRestore] = useState<Record<string, string> | null>(null);
 
+  // Ekspor/impor data pelanggan hanya untuk Owner: halaman ini memeriksa sesi login di server.
+  const [access, setAccess] = useState<'CHECKING' | 'OWNER' | 'DENIED'>('CHECKING');
+
   useEffect(() => {
-    setRows(readRows());
+    let alive = true;
+    restoreSessionAction()
+      .then((res) => { if (alive) setAccess(res.success && res.role === 'OWNER' ? 'OWNER' : 'DENIED'); })
+      .catch(() => { if (alive) setAccess('DENIED'); });
+    return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    if (access === 'OWNER') setRows(readRows());
+  }, [access]);
 
   const total = useMemo(() => rows.reduce((s, r) => s + r.bytes, 0), [rows]);
 
@@ -103,6 +115,19 @@ export default function CadanganPage() {
     setRows(readRows());
     setMsg('Data dipulihkan. Muat ulang aplikasi untuk melihat hasilnya.');
   };
+
+  if (access !== 'OWNER') {
+    return (
+      <main className="mx-auto max-w-2xl p-5 text-slate-800">
+        <h1 className="text-xl font-bold">Cadangan data</h1>
+        <p className="mt-2 text-sm text-slate-600">
+          {access === 'CHECKING'
+            ? 'Memeriksa akses…'
+            : 'Halaman ini hanya untuk Owner. Silakan login sebagai Owner di halaman utama, lalu buka halaman ini lagi.'}
+        </p>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto max-w-2xl p-5 text-slate-800">
