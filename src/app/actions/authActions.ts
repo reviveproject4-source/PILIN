@@ -1,5 +1,6 @@
 'use server';
 
+import { canRestoreSession } from '@/domains/people/sessionRestore';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
@@ -11,7 +12,7 @@ import {
   createSupabaseEmployeeAuthStore,
   describeFailure,
 } from '@/domains/people/employeeLoginService';
-import { createSession, destroySession } from '@/lib/session';
+import { createSession, destroySession, getSession } from '@/lib/session';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { EmailDomainService } from '@/domains/auth/emailService';
 
@@ -844,6 +845,43 @@ export async function verifyTenantLoginAction(
     }
   }
   return result;
+}
+
+/** Pulihkan login dari sesi server (tetap masuk setelah halaman dimuat ulang). */
+export async function restoreSessionAction(): Promise<{
+  success: boolean;
+  role?: string;
+  displayName?: string;
+  businessId?: string;
+}> {
+  const s = await getSession();
+  if (!s) return { success: false };
+  let employee: { is_active: boolean; employment_status: string } | null = null;
+  let cred: { password_hash: string | null; must_change_password: boolean | null } | null = null;
+  if (s.subjectType === 'EMPLOYEE') {
+    if (!s.subjectId) return { success: false };
+    const db = createAdminClient();
+    const { data: emp } = await db
+      .from('employees')
+      .select('is_active, employment_status')
+      .eq('id', s.subjectId)
+      .eq('business_id', s.businessId)
+      .maybeSingle();
+    employee = emp ?? null;
+    const { data: c } = await db
+      .from('employee_credentials')
+      .select('password_hash, must_change_password')
+      .eq('employee_id', s.subjectId)
+      .maybeSingle();
+    cred = c ?? null;
+  }
+  if (!canRestoreSession({ role: s.role, subjectType: s.subjectType, employee, cred })) {
+    if (s.subjectType === 'EMPLOYEE' && (!employee || !employee.is_active || employee.employment_status !== 'ACTIVE')) {
+      await destroySession();
+    }
+    return { success: false };
+  }
+  return { success: true, role: s.role, displayName: s.displayName ?? '', businessId: s.businessId };
 }
 
 /** Keluar: mencabut sesi di server dan menghapus cookie. */

@@ -11,7 +11,7 @@ import { LoginGate } from '@/components/auth/LoginGate';
 import { AccessBlockedScreen } from '@/components/auth/AccessBlockedScreen';
 import { PeopleRepository } from '@/domains/people/peopleRepository';
 import { TenantService } from '@/domains/tenant/tenantService';
-import { logoutAction } from '@/app/actions/authActions';
+import { logoutAction, restoreSessionAction } from '@/app/actions/authActions';
 
 function MainErpAppContent() {
   const searchParams = useSearchParams();
@@ -24,6 +24,26 @@ function MainErpAppContent() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(demoParam);
+  const [restoring, setRestoring] = useState<boolean>(!demoParam && !roleParam);
+
+  // Tetap masuk: pulihkan login dari sesi server bila masih berlaku (maks. 14 hari, sampai Keluar ditekan).
+  useEffect(() => {
+    if (demoParam || roleParam) { setRestoring(false); return; }
+    let alive = true;
+    restoreSessionAction()
+      .then((res) => {
+        if (!alive || !res.success || !res.role) return;
+        const localBiz = TenantService.getOnboardingData()?.businessId;
+        if (!localBiz || localBiz !== res.businessId) return; // konteks usaha di perangkat berbeda: login ulang
+        setActiveRole(res.role as DashboardRole);
+        setActiveUserName(res.displayName || '');
+        setIsDemoMode(false);
+        setIsAuthenticated(true);
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setRestoring(false); });
+    return () => { alive = false; };
+  }, []);
 
   const targetBusinessId = isDemoMode ? 'demo-tenant' : (TenantService.getOnboardingData()?.businessId || '8ec99d6e-3f6f-47d4-910f-265cfe26c609');
 
@@ -102,6 +122,10 @@ function MainErpAppContent() {
       window.history.replaceState({}, '', window.location.pathname);
     }
   };
+
+  if (restoring) {
+    return <div className="min-h-screen bg-slate-950" aria-busy="true" />;
+  }
 
   // 1. UNAUTHENTICATED: LOGIN GATE WITH 2 JALUR SELECTOR
   if (!isAuthenticated || !activeRole) {
