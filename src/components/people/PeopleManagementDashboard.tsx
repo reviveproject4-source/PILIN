@@ -7,6 +7,7 @@ import {
 } from '@/domains/people/people.types';
 import { PeopleRepository, BranchItem } from '@/domains/people/peopleRepository';
 import { PresensiModule } from './PresensiModule';
+import { resetEmployeePasswordAction } from '@/app/actions/peopleActions';
 
 interface PeopleManagementDashboardProps {
   businessId: string;
@@ -344,6 +345,20 @@ export function PeopleManagementDashboard({
     }
   };
 
+  // Reset kata sandi pegawai ke 4 digit terakhir nomor HP (wajib diganti saat login berikutnya)
+  const handleResetEmployeePassword = async (emp: Employee) => {
+    if (typeof window !== 'undefined' && !window.confirm(`Kembalikan kata sandi ${emp.full_name} ke 4 digit terakhir nomor HP?`)) {
+      return;
+    }
+    setFeedback(null);
+    try {
+      const res = await resetEmployeePasswordAction(emp.id, businessId);
+      setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err.message || 'Gagal mereset kata sandi.' });
+    }
+  };
+
   // Delete Employee Handler
   const handleDeleteEmployee = async (emp: Employee) => {
     if (typeof window !== 'undefined' && !window.confirm(`Apakah Anda yakin ingin menghapus data pegawai "${emp.full_name}" (${emp.employee_code})?`)) {
@@ -607,6 +622,12 @@ export function PeopleManagementDashboard({
                             className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-lg border border-slate-700 transition-all"
                           >
                             Edit
+                          </button>
+                          <button
+                            onClick={() => handleResetEmployeePassword(emp)}
+                            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-lg border border-slate-700 transition-all"
+                          >
+                            Reset Sandi
                           </button>
                           <button
                             onClick={() => handleDeleteEmployee(emp)}

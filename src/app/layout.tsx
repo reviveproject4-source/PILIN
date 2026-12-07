@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import DataMirror from '@/components/system/DataMirror';
 
 export const metadata: Metadata = {
   title: 'PILIN — Sistem Operasional & Manajemen Cabang Terintegrasi',
@@ -17,6 +18,7 @@ export default function RootLayout({
       <body className="antialiased">
         <ThemeProvider>
           {children}
+          <DataMirror />
         </ThemeProvider>
       </body>
     </html>
