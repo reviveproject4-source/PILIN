@@ -2,7 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getSession } from '@/lib/session';
-import { isValidLoginPhone, normalizePhoneLogin } from '@/domains/people/employeeCredentials';
+import { isValidLoginPhone, normalizePhoneLogin, canonicalPhone } from '@/domains/people/employeeCredentials';
 import {
   createSupabaseEmployeeAuthStore,
   resetEmployeePassword,
@@ -328,7 +328,7 @@ export async function createLiveEmployeeAction(dto: EmployeeDTO): Promise<Employ
         employee_code: code,
         full_name: fullName,
         nickname: dto.nickname?.trim() || null,
-        phone: dto.phone?.trim() || null,
+        phone: canonicalPhone(dto.phone) || null,
         phone_login: phoneLogin,
         email: dto.email?.trim() || null,
         address: dto.address?.trim() || null,
@@ -420,7 +420,7 @@ export async function updateLiveEmployeeAction(
           };
         }
       }
-      patch.phone = updates.phone?.trim() || null;
+      patch.phone = canonicalPhone(updates.phone) || null;
       patch.phone_login = phoneLogin;
     }
 

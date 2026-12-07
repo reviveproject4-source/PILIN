@@ -18,6 +18,7 @@ import {
   defaultPasswordFromPhone,
   hashPassword,
   normalizePhoneLogin,
+  canonicalPhone,
   validateNewPassword,
   verifyPasswordHash,
 } from '../domains/people/employeeCredentials';
@@ -82,6 +83,13 @@ async function test(name: string, fn: () => Promise<void> | void) {
     assert.equal(normalizePhoneLogin('0895397463215'), '895397463215');
     assert.equal(normalizePhoneLogin('+62 895-3974-63215'), '895397463215');
     assert.equal(normalizePhoneLogin('62895397463215'), '895397463215');
+  });
+
+  await test('nomor baku 628xxxx: tanpa +, spasi, strip', () => {
+    assert.equal(canonicalPhone('0895-3974-63215'), '62895397463215');
+    assert.equal(canonicalPhone('+62 895-3974-63215'), '62895397463215');
+    assert.equal(canonicalPhone('62895397463215'), '62895397463215');
+    assert.equal(canonicalPhone(''), '');
   });
 
   await test('kata sandi awal = 4 digit terakhir HP', () => {

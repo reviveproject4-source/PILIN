@@ -25,6 +25,12 @@ export function normalizePhoneLogin(phone: string | null | undefined): string {
   return digits;
 }
 
+/** Bentuk baku nomor HP yang disimpan: hanya digit, diawali 62 (mis. +62 812-8032-0505 / 0812... -> 6281280320505). */
+export function canonicalPhone(phone: string | null | undefined): string {
+  const national = normalizePhoneLogin(phone);
+  return national ? `62${national}` : '';
+}
+
 /** Nomor HP yang layak dipakai untuk login (minimal 8 digit nasional). */
 export function isValidLoginPhone(phone: string | null | undefined): boolean {
   return normalizePhoneLogin(phone).length >= 8;
