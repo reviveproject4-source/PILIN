@@ -199,13 +199,40 @@ export class TransactionManagementService {
     return `NOT-${year}-${String(nextSeq).padStart(4, '0')}`;
   }
 
+  // Tanda pengenal persis nota contoh bawaan (id + nama + telepon). Hanya yang cocok ketiganya yang dianggap contoh.
+  private static SEED_SIGNATURES = ['NOT-2026-0895|Pak cece|081218388131', 'NOT-2026-0894|Bu Reynanda|081283164785', 'NOT-2026-0893|Bu sonya|085694206061', 'NOT-2026-0892|Pak cece|081218388131', 'NOT-2026-0891|Bu Reynanda|081283164785', 'NOT-2026-0890|Bu sonya|085694206061'];
+
+  static isSeedNote(n: { id?: string; customer?: string; phone?: string } | null | undefined): boolean {
+    if (!n) return false;
+    return this.SEED_SIGNATURES.includes(`${n.id}|${n.customer}|${n.phone}`);
+  }
+
+  /** Buang nota contoh dari daftar usaha sungguhan. Nota asli (tanda pengenal berbeda) tidak disentuh. */
+  static stripSeedNotes<T extends { id?: string; customer?: string; phone?: string }>(list: T[]): { kept: T[]; removed: T[] } {
+    const kept: T[] = []; const removed: T[] = [];
+    for (const n of list) (this.isSeedNote(n) ? removed : kept).push(n);
+    return { kept, removed };
+  }
+
   static getRegularTransactions(businessId: string = '8ec99d6e-3f6f-47d4-910f-265cfe26c609'): RegularTransactionItem[] {
     if (typeof window !== 'undefined') {
       try {
         const direct = localStorage.getItem(`pilin_regular_trx_${businessId}`);
         if (direct) {
           const parsed = JSON.parse(direct);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            if (!this.isLegacyOrDemoBusiness(businessId)) {
+              const { kept, removed } = this.stripSeedNotes(parsed);
+              if (removed.length > 0) {
+                try {
+                  localStorage.setItem(`pilin_seed_removed_backup_${businessId}`, JSON.stringify(removed));
+                  localStorage.setItem(`pilin_regular_trx_${businessId}`, JSON.stringify(kept));
+                } catch {}
+                return kept;
+              }
+            }
+            return parsed;
+          }
         }
         if (this.isLegacyOrDemoBusiness(businessId)) {
           const master = localStorage.getItem('pilin_regular_trx_master');

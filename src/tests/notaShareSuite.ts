@@ -3,7 +3,7 @@
  * Jalankan: npx --yes tsx src/tests/notaShareSuite.ts
  */
 import { createOrUpdateShare, refreshShareState, readShare, type NotaShareStore, type ShareRow } from '../domains/commerce/notaShareCore';
-import { buildSnapshot, generateShareToken, isValidShareToken, parsePhotoDataUrl, firstName, NOTA_PHOTO_MAX_BYTES } from '../domains/commerce/notaShare';
+import { isEligibleForNotaLink, buildSnapshot, generateShareToken, isValidShareToken, parsePhotoDataUrl, firstName, NOTA_PHOTO_MAX_BYTES } from '../domains/commerce/notaShare';
 
 class MemStore implements NotaShareStore {
   rows = new Map<string, ShareRow>();
@@ -29,7 +29,7 @@ const JPEG = 'data:image/jpeg;base64,' + jpegBytes.toString('base64');
 const TRIO = '67daa2a8-8715-417c-b688-161912ebaf1d';
 const BENGKEL = '8ec99d6e-3f6f-47d4-910f-265cfe26c609';
 const nota = {
-  id: 'NOT-2026-0896', customer: 'Bu Ani Wijaya', phone: '6281234567890', customerAddress: 'Jl. Rahasia 12', date: '2026-12-10T05:00:00Z',
+  id: 'NOT-2026-0896', customer: 'Bu Ani Wijaya', phone: '6281234567890', customerAddress: 'Jl. Rahasia 12', date: '2026-12-11T05:00:00Z',
   total: 413000, dp_amount: 0, remaining_amount: 413000, payment_type: 'DP', pay_on_pickup: true, status: 'DP_PAID',
   items: [{ service: 'Cuci Bed Cover', qty: 11.8, pricing_unit: 'kg', price: 35000, subtotal: 413000 }],
 } as any;
@@ -117,6 +117,15 @@ const nota = {
     eq((await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: undefined, now })).ok, false);
     eq((await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: 'data:image/png;base64,AAAA', now })).ok, false);
     eq(st.rows.size, 0);
+  });
+  await t('Nota lama (sebelum 11 Des atau tanpa tanggal) tidak pernah mendapat link', async () => {
+    const st = new MemStore();
+    for (const d of ['2026-12-10', '2026-11-20', undefined, '', 'bukan tanggal']) {
+      const r = await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota: { ...nota, date: d as any }, photoDataUrl: JPEG, now });
+      eq(r.ok, false, String(d));
+    }
+    eq(st.rows.size, 0); eq(st.files.size, 0, 'tidak ada foto terunggah');
+    eq(isEligibleForNotaLink({ date: '2026-12-11' }), true); eq(isEligibleForNotaLink({ date: '2027-01-02T03:00:00Z' }), true);
   });
   console.log(`\n${pass} lulus, ${fail} gagal`);
   process.exit(fail ? 1 : 0);

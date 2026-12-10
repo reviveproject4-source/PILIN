@@ -5,6 +5,7 @@ import {
   buildSnapshot,
   expiryFrom,
   generateShareToken,
+  isEligibleForNotaLink,
   isExpired,
   isValidShareToken,
   parsePhotoDataUrl,
@@ -33,7 +34,7 @@ export interface NotaShareStore {
 
 export type CreateShareResult =
   | { ok: true; url: string; token: string }
-  | { ok: false; reason: 'NO_PHOTO' | 'BAD_FORMAT' | 'EMPTY' | 'TOO_LARGE' | 'NOT_JPEG' | 'BAD_NOTA' };
+  | { ok: false; reason: 'NO_PHOTO' | 'BAD_FORMAT' | 'EMPTY' | 'TOO_LARGE' | 'NOT_JPEG' | 'BAD_NOTA' | 'NOT_ELIGIBLE' };
 
 export async function createOrUpdateShare(
   store: NotaShareStore,
@@ -41,6 +42,7 @@ export async function createOrUpdateShare(
 ): Promise<CreateShareResult> {
   const now = input.now ?? new Date();
   if (!input.nota || typeof input.nota.id !== 'string' || !input.nota.id.trim()) return { ok: false, reason: 'BAD_NOTA' };
+  if (!isEligibleForNotaLink(input.nota)) return { ok: false, reason: 'NOT_ELIGIBLE' };
   const photo = parsePhotoDataUrl(input.photoDataUrl);
   if (!photo.ok) return { ok: false, reason: photo.reason as any };
 

@@ -5,6 +5,13 @@
 import crypto from 'crypto';
 
 export const NOTA_LINK_DAYS = 30;
+/** Link nota hanya untuk nota yang dibuat mulai tanggal ini (nota lama tidak disentuh). */
+export const NOTA_LINK_START_DATE = '2026-12-11';
+
+export function isEligibleForNotaLink(n: { date?: string | null }): boolean {
+  const d = typeof n?.date === 'string' ? n.date.slice(0, 10) : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= NOTA_LINK_START_DATE;
+}
 export const NOTA_PHOTO_MAX_BYTES = 450_000;
 export const NOTA_SITE_URL = 'https://pilin.id';
 const TOKEN_RE = /^[A-Za-z0-9_-]{22,64}$/;

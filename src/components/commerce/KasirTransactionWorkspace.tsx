@@ -40,6 +40,7 @@ import { MIN_QTY, lineTotal } from '@/domains/commerce/quantity';
 import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
 import { createNotaShareAction, refreshNotaShareAction } from '@/app/actions/notaShareActions';
 import { toShareJpegDataUrl } from '@/domains/commerce/notaPhotoClient';
+import { isEligibleForNotaLink } from '@/domains/commerce/notaShare';
 import { QtyInput } from './QtyInput';
 import { PromoManagementService, PromoBundleConfig, PromoBasicItem, PromoGeneralItem, PromoVoucherItem } from '@/domains/promo/promoManagementService';
 
@@ -1038,7 +1039,8 @@ export function KasirTransactionWorkspace({
         const parsedRecent: TransactionRecord[] = directSaved
           ? JSON.parse(directSaved)
           : (masterSaved ? JSON.parse(masterSaved) : []);
-        const validRecent = Array.isArray(parsedRecent) ? parsedRecent : [];
+        let validRecent = Array.isArray(parsedRecent) ? parsedRecent : [];
+        if (!isDemo) validRecent = TransactionManagementService.stripSeedNotes(validRecent).kept;
         if (!isDemo) {
           const regList = TransactionManagementService.getRegularTransactions(businessId);
           const merged = mergeRecentAndRegular(validRecent, regList);
@@ -1867,7 +1869,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
   // Link nota (foto + rincian) hanya dibuat untuk nota yang punya foto barang. Gagal = WA tetap terkirim tanpa link.
   const buildNotaShareLink = async (trx: TransactionRecord): Promise<{ link: string | null; note?: string }> => {
-    if (isDemo || !trx.itemPhotoUrl) return { link: null };
+    if (isDemo || !trx.itemPhotoUrl || !isEligibleForNotaLink(trx)) return { link: null };
     const jpeg = await toShareJpegDataUrl(trx.itemPhotoUrl);
     if (!jpeg) return { link: null, note: 'Foto tidak bisa disiapkan, nota dikirim tanpa link.' };
     try {
