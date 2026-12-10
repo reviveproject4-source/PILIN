@@ -158,18 +158,65 @@ export class TransactionManagementService {
     },
   ];
 
+  private static isLegacyOrDemoBusiness(businessId?: string): boolean {
+    return (
+      !businessId ||
+      businessId === 'demo' ||
+      businessId === 'demo-tenant' ||
+      businessId === '8ec99d6e-3f6f-47d4-910f-265cfe26c609'
+    );
+  }
+
+  /** Ekstrak nomor urut terbesar dari ID nota berformat NOT-YYYY-NNNN. */
+  static extractMaxNotaSequence(
+    lists: Array<Array<{ id?: string }>>,
+    minBaseline: number = 892
+  ): number {
+    let maxSeq = minBaseline;
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const match = String(item?.id || '').match(/^NOT-\d{4}-(\d+)/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (Number.isFinite(num) && num > maxSeq) {
+            maxSeq = num;
+          }
+        }
+      }
+    }
+    return maxSeq;
+  }
+
+  /** Hasilkan ID nota unik yang selalu maju dan tidak pernah mengulang nomor lama. */
+  static generateNextNotaId(
+    businessId: string,
+    extraTransactions: Array<{ id?: string }> = []
+  ): string {
+    const existingReg = this.getRegularTransactions(businessId);
+    const nextSeq = this.extractMaxNotaSequence([existingReg, extraTransactions]) + 1;
+    const year = new Date().getFullYear();
+    return `NOT-${year}-${String(nextSeq).padStart(4, '0')}`;
+  }
+
   static getRegularTransactions(businessId: string = '8ec99d6e-3f6f-47d4-910f-265cfe26c609'): RegularTransactionItem[] {
     if (typeof window !== 'undefined') {
       try {
-        const stored = localStorage.getItem(`pilin_regular_trx_${businessId}`) ||
-                       localStorage.getItem('pilin_regular_trx_master');
-        if (stored) {
-          const parsed = JSON.parse(stored);
+        const direct = localStorage.getItem(`pilin_regular_trx_${businessId}`);
+        if (direct) {
+          const parsed = JSON.parse(direct);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+        if (this.isLegacyOrDemoBusiness(businessId)) {
+          const master = localStorage.getItem('pilin_regular_trx_master');
+          if (master) {
+            const parsed = JSON.parse(master);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          }
         }
       } catch {}
     }
-    return [...this.defaultTransactions];
+    return this.isLegacyOrDemoBusiness(businessId) ? [...this.defaultTransactions] : [];
   }
 
   static saveRegularTransactions(businessId: string, list: RegularTransactionItem[]): void {
@@ -177,17 +224,27 @@ export class TransactionManagementService {
       try {
         const json = JSON.stringify(list);
         localStorage.setItem(`pilin_regular_trx_${businessId}`, json);
-        localStorage.setItem('pilin_regular_trx_master', json);
-        localStorage.setItem('pilin_regular_trx_default', json);
+        if (this.isLegacyOrDemoBusiness(businessId)) {
+          try {
+            localStorage.setItem('pilin_regular_trx_master', json);
+            localStorage.setItem('pilin_regular_trx_default', json);
+          } catch {}
+        }
         window.dispatchEvent(new Event('pilin_transactions_updated'));
       } catch {}
     }
   }
 
-  static addRegularTransaction(businessId: string, trx: RegularTransactionItem): void {
+  static addRegularTransaction(businessId: string, trx: RegularTransactionItem): RegularTransactionItem {
     const list = this.getRegularTransactions(businessId);
-    const updated = [trx, ...list.filter(t => t.id !== trx.id)];
+    let safeTrx = trx;
+    if (list.some(t => t.id === trx.id)) {
+      const uniqueId = this.generateNextNotaId(businessId, [trx]);
+      safeTrx = { ...trx, id: uniqueId };
+    }
+    const updated = [safeTrx, ...list];
     this.saveRegularTransactions(businessId, updated);
+    return safeTrx;
   }
 
   /** Catat pelunasan sisa DP dari kasir ke rekap Owner. */
@@ -243,15 +300,21 @@ export class TransactionManagementService {
   static getDepositTopups(businessId: string = '8ec99d6e-3f6f-47d4-910f-265cfe26c609'): DepositTopupItem[] {
     if (typeof window !== 'undefined') {
       try {
-        const stored = localStorage.getItem(`pilin_deposit_topups_${businessId}`) ||
-                       localStorage.getItem('pilin_deposit_topups_master');
-        if (stored) {
-          const parsed = JSON.parse(stored);
+        const direct = localStorage.getItem(`pilin_deposit_topups_${businessId}`);
+        if (direct) {
+          const parsed = JSON.parse(direct);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+        if (this.isLegacyOrDemoBusiness(businessId)) {
+          const master = localStorage.getItem('pilin_deposit_topups_master');
+          if (master) {
+            const parsed = JSON.parse(master);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          }
         }
       } catch {}
     }
-    return [...this.defaultTopups];
+    return this.isLegacyOrDemoBusiness(businessId) ? [...this.defaultTopups] : [];
   }
 
   static saveDepositTopups(businessId: string, list: DepositTopupItem[]): void {
@@ -259,8 +322,12 @@ export class TransactionManagementService {
       try {
         const json = JSON.stringify(list);
         localStorage.setItem(`pilin_deposit_topups_${businessId}`, json);
-        localStorage.setItem('pilin_deposit_topups_master', json);
-        localStorage.setItem('pilin_deposit_topups_default', json);
+        if (this.isLegacyOrDemoBusiness(businessId)) {
+          try {
+            localStorage.setItem('pilin_deposit_topups_master', json);
+            localStorage.setItem('pilin_deposit_topups_default', json);
+          } catch {}
+        }
         window.dispatchEvent(new Event('pilin_deposits_updated'));
       } catch {}
     }

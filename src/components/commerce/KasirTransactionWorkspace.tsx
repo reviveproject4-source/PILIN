@@ -598,13 +598,48 @@ export function KasirTransactionWorkspace({
   const [dpAmount, setDpAmount] = useState<number | ''>('');
   const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QRIS_TRANSFER'>('CASH');
 
+  const compressPhotoDataUrl = (rawUrl: string): Promise<string> => {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || rawUrl.length <= 160_000) {
+        resolve(rawUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 900;
+          const ratio = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+          const w = Math.max(1, Math.round((img.width || maxDim) * ratio));
+          const h = Math.max(1, Math.round((img.height || maxDim) * ratio));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL('image/jpeg', 0.72);
+          resolve(compressed && compressed.length < rawUrl.length ? compressed : rawUrl);
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    });
+  };
+
   const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setItemPhotoUrl(event.target.result as string);
+      reader.onload = async (event) => {
+        const result = event.target?.result;
+        if (typeof result === 'string') {
+          const optimized = await compressPhotoDataUrl(result);
+          setItemPhotoUrl(optimized);
         }
       };
       reader.readAsDataURL(file);
@@ -930,14 +965,78 @@ export function KasirTransactionWorkspace({
     return spkOrders.filter(o => (o.status as any) === 'READY_FOR_PICKUP' || (o.status as any) === 'READY_FOR_DELIVERY');
   }, [spkOrders]);
 
-  // Transactions State with LocalStorage Persistence
+  const mapRegularToRecent = (reg: any): TransactionRecord => ({
+    id: reg.id,
+    customer: reg.customer,
+    phone: reg.phone,
+    customerAddress: reg.customerAddress,
+    service: reg.service,
+    qty: reg.qty,
+    pricing_unit: reg.pricing_unit,
+    price: reg.price,
+    subtotal: reg.subtotal,
+    discount_amount: reg.discount_amount,
+    promo_name: reg.promo_name,
+    points_used: reg.points_used,
+    points_discount: reg.points_discount,
+    deposit_used: reg.deposit_used,
+    remaining_deposit_balance: reg.remaining_deposit_balance,
+    total: reg.total,
+    payment_type: reg.payment_type,
+    pay_on_pickup: reg.pay_on_pickup,
+    dp_amount: reg.dp_amount,
+    remaining_amount: reg.remaining_amount,
+    method: reg.method,
+    status: reg.status === 'CANCELLED'
+      ? 'CANCELLED'
+      : (reg.payment_type === 'DP' && (reg.remaining_amount ?? 0) > 0 ? 'DP_PAID' : 'COMPLETED'),
+    time: reg.time,
+    date: reg.date,
+    items: reg.items,
+    settled_at: reg.settled_at,
+    settle_method: reg.settle_method,
+  });
+
+  const mergeRecentAndRegular = (recent: TransactionRecord[], regular: any[]): TransactionRecord[] => {
+    const byId = new Map<string, TransactionRecord>();
+    for (const r of recent) {
+      if (r?.id) byId.set(r.id, r);
+    }
+    for (const reg of regular) {
+      if (!reg?.id) continue;
+      const existing = byId.get(reg.id);
+      if (!existing) {
+        byId.set(reg.id, mapRegularToRecent(reg));
+      } else {
+        byId.set(reg.id, {
+          ...existing,
+          status: reg.status === 'CANCELLED' ? 'CANCELLED' : existing.status,
+          payment_type: reg.payment_type || existing.payment_type,
+          remaining_amount: reg.remaining_amount !== undefined ? reg.remaining_amount : existing.remaining_amount,
+          settled_at: reg.settled_at || existing.settled_at,
+          settle_method: reg.settle_method || existing.settle_method,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  };
+
+  // Transactions State with LocalStorage Persistence & Two-Way Cloud Mirror Sync
   const [recentTransactions, setRecentTransactions] = useState<TransactionRecord[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const saved = localStorage.getItem(`pilin_kasir_recent_trx_${businessId}`) || localStorage.getItem('pilin_kasir_recent_trx_master');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const directSaved = localStorage.getItem(`pilin_kasir_recent_trx_${businessId}`);
+        const masterSaved = isDemo ? localStorage.getItem('pilin_kasir_recent_trx_master') : null;
+        const parsedRecent: TransactionRecord[] = directSaved
+          ? JSON.parse(directSaved)
+          : (masterSaved ? JSON.parse(masterSaved) : []);
+        const validRecent = Array.isArray(parsedRecent) ? parsedRecent : [];
+        if (!isDemo) {
+          const regList = TransactionManagementService.getRegularTransactions(businessId);
+          const merged = mergeRecentAndRegular(validRecent, regList);
+          if (merged.length > 0) return merged;
+        } else if (validRecent.length > 0) {
+          return validRecent;
         }
       } catch {}
     }
@@ -954,12 +1053,57 @@ export function KasirTransactionWorkspace({
   const saveRecentTransactions = (list: TransactionRecord[]) => {
     setRecentTransactions(list);
     if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(`pilin_kasir_recent_trx_${businessId}`, JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_recent_trx_master', JSON.stringify(list));
-      } catch {}
+      const storageKey = `pilin_kasir_recent_trx_${businessId}`;
+      const tryWrite = (items: TransactionRecord[]): boolean => {
+        try {
+          const json = JSON.stringify(items);
+          localStorage.setItem(storageKey, json);
+          if (isDemo) {
+            try {
+              localStorage.setItem('pilin_kasir_recent_trx_master', json);
+            } catch {}
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      if (!tryWrite(list)) {
+        // QuotaExceeded protection: keep all transaction records intact, trim oldest photos first
+        for (const keepPhotos of [15, 5, 1, 0]) {
+          const trimmed = list.map((t, idx) =>
+            idx < keepPhotos ? t : { ...t, itemPhotoUrl: null }
+          );
+          if (tryWrite(trimmed)) break;
+        }
+      }
     }
   };
+
+  React.useEffect(() => {
+    if (isDemo || typeof window === 'undefined') return;
+    const syncFromRegular = () => {
+      try {
+        const regList = TransactionManagementService.getRegularTransactions(businessId);
+        if (regList.length > 0) {
+          setRecentTransactions(prev => {
+            const merged = mergeRecentAndRegular(prev, regList);
+            if (merged.length !== prev.length || merged.some((m, i) => m.status !== prev[i]?.status || m.remaining_amount !== prev[i]?.remaining_amount)) {
+              try {
+                localStorage.setItem(`pilin_kasir_recent_trx_${businessId}`, JSON.stringify(merged));
+              } catch {}
+              return merged;
+            }
+            return prev;
+          });
+        }
+      } catch {}
+    };
+    syncFromRegular();
+    window.addEventListener('pilin_transactions_updated', syncFromRegular);
+    return () => window.removeEventListener('pilin_transactions_updated', syncFromRegular);
+  }, [businessId, isDemo]);
 
   // Pelunasan sisa DP (Tunai/Transfer) dan pencatatan pengambilan per layanan
   const handleSettleTransaction = (id: string, method: SettleMethod): string | null => {
@@ -1154,60 +1298,38 @@ export function KasirTransactionWorkspace({
     const finalEstimatedCompletion = calculateLongestCompletion(finalItems) 
       || (orderItems.length === 0 && estimatedCompletion ? estimatedCompletion : undefined);
 
-    const newTrx: TransactionRecord = {
-      id: `NOT-2026-0${recentTransactions.length + 893}`,
-      customer: finalCustomerName,
-      phone: finalPhone,
-      customerAddress: finalAddress || undefined,
-      service: serviceSummary,
-      qty: finalItems.reduce((sum, it) => sum + it.qty, 0),
-      pricing_unit: finalItems[0]?.pricing_unit || 'unit',
-      price: finalItems[0]?.price || 0,
-      subtotal: subtotal,
-      discount_amount: promoDisc,
-      promo_name: selectedPromoBasic ? `${selectedPromoBasic.name} (${customDiscountPercent}%)` : undefined,
-      points_used: pointsDeducted,
-      points_discount: ptsDisc,
-      points_earned: pointsEarned,
-      deposit_used: depositUsed,
-      remaining_deposit_balance: (customerDepositBalance > 0 || depositUsed > 0) ? remainingDepositBal : undefined,
-      total: finalTotal,
-      payment_type: effectivePaymentType,
-      pay_on_pickup: payOnPickup || undefined,
-      dp_amount: computedDp,
-      remaining_amount: computedRemaining,
-      method: effectivePaymentMethod,
-      status: effectivePaymentType === 'LUNAS' ? 'COMPLETED' : 'DP_PAID',
-      time: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB',
-      estimatedCompletion: finalEstimatedCompletion,
-      itemPhotoUrl: itemPhotoUrl,
-      items: finalItems,
-      date: new Date().toISOString(),
-      pickup_tracked: true,
-      picked_up: {},
-    };
+    const generatedNotaId = isDemo
+      ? `NOT-2026-0${recentTransactions.length + 893}`
+      : TransactionManagementService.generateNextNotaId(businessId, recentTransactions);
 
-    saveRecentTransactions([newTrx, ...recentTransactions]);
+    const trxTime = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB';
+    const trxQty = finalItems.reduce((sum, it) => sum + it.qty, 0);
+    const trxPricingUnit = finalItems[0]?.pricing_unit || 'unit';
+    const trxPrice = finalItems[0]?.price || 0;
+    const trxPromoName = selectedPromoBasic ? `${selectedPromoBasic.name} (${customDiscountPercent}%)` : undefined;
+    const trxRemDeposit = (customerDepositBalance > 0 || depositUsed > 0) ? remainingDepositBal : undefined;
 
-    // Register into TransactionManagementService for Owner Rekap & Pembatalan
+    let finalNotaId = generatedNotaId;
+
+    // Register into TransactionManagementService for Owner Rekap & Pembatalan first (anti-overwrite unique ID)
     try {
-      TransactionManagementService.addRegularTransaction(businessId, {
-        id: newTrx.id,
+      const savedReg = TransactionManagementService.addRegularTransaction(businessId, {
+        id: generatedNotaId,
         business_id: businessId,
         customer: finalCustomerName,
         phone: finalPhone,
         customerAddress: finalAddress || undefined,
         service: serviceSummary,
-        qty: newTrx.qty,
-        pricing_unit: newTrx.pricing_unit,
-        price: newTrx.price,
+        qty: trxQty,
+        pricing_unit: trxPricingUnit,
+        price: trxPrice,
         subtotal: subtotal,
         discount_amount: promoDisc,
-        promo_name: newTrx.promo_name,
+        promo_name: trxPromoName,
         points_used: pointsDeducted,
         points_discount: ptsDisc,
         deposit_used: depositUsed,
-        remaining_deposit_balance: (customerDepositBalance > 0 || depositUsed > 0) ? remainingDepositBal : undefined,
+        remaining_deposit_balance: trxRemDeposit,
         total: finalTotal,
         payment_type: effectivePaymentType,
         pay_on_pickup: payOnPickup || undefined,
@@ -1215,7 +1337,7 @@ export function KasirTransactionWorkspace({
         remaining_amount: computedRemaining,
         method: effectivePaymentMethod,
         status: 'COMPLETED',
-        time: newTrx.time,
+        time: trxTime,
         date: new Date().toISOString().substring(0, 10),
         items: finalItems.map(it => ({
           id: it.id,
@@ -1226,9 +1348,45 @@ export function KasirTransactionWorkspace({
           subtotal: it.subtotal,
         })),
       });
+      finalNotaId = savedReg.id;
     } catch (err) {
       console.error('Failed to sync to TransactionManagementService', err);
     }
+
+    const newTrx: TransactionRecord = {
+      id: finalNotaId,
+      customer: finalCustomerName,
+      phone: finalPhone,
+      customerAddress: finalAddress || undefined,
+      service: serviceSummary,
+      qty: trxQty,
+      pricing_unit: trxPricingUnit,
+      price: trxPrice,
+      subtotal: subtotal,
+      discount_amount: promoDisc,
+      promo_name: trxPromoName,
+      points_used: pointsDeducted,
+      points_discount: ptsDisc,
+      points_earned: pointsEarned,
+      deposit_used: depositUsed,
+      remaining_deposit_balance: trxRemDeposit,
+      total: finalTotal,
+      payment_type: effectivePaymentType,
+      pay_on_pickup: payOnPickup || undefined,
+      dp_amount: computedDp,
+      remaining_amount: computedRemaining,
+      method: effectivePaymentMethod,
+      status: effectivePaymentType === 'LUNAS' ? 'COMPLETED' : 'DP_PAID',
+      time: trxTime,
+      estimatedCompletion: finalEstimatedCompletion,
+      itemPhotoUrl: itemPhotoUrl,
+      items: finalItems,
+      date: new Date().toISOString(),
+      pickup_tracked: true,
+      picked_up: {},
+    };
+
+    saveRecentTransactions([newTrx, ...recentTransactions]);
 
     setActiveReceiptTrx(newTrx); // Buka Thermal Receipt Modal
     setShowPosModal(false); // Tutup Form Buat Nota Pop-up
