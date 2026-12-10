@@ -2,7 +2,7 @@
  * Tes link nota konsumen (tanpa database).
  * Jalankan: npx --yes tsx src/tests/notaShareSuite.ts
  */
-import { createOrUpdateShare, refreshShareState, readShare, type NotaShareStore, type ShareRow } from '../domains/commerce/notaShareCore';
+import { cleanupExpiredShares, createOrUpdateShare, refreshShareState, readShare, type NotaShareStore, type ShareRow } from '../domains/commerce/notaShareCore';
 import { isEligibleForNotaLink, buildSnapshot, generateShareToken, isValidShareToken, parsePhotoDataUrl, firstName, NOTA_PHOTO_MAX_BYTES } from '../domains/commerce/notaShare';
 
 class MemStore implements NotaShareStore {
@@ -126,6 +126,15 @@ const nota = {
     }
     eq(st.rows.size, 0); eq(st.files.size, 0, 'tidak ada foto terunggah');
     eq(isEligibleForNotaLink({ date: '2026-12-11' }), true); eq(isEligibleForNotaLink({ date: '2027-01-02T03:00:00Z' }), true);
+  });
+  await t('Pembersihan harian: hanya link lewat 30 hari yang dihapus, link aktif tetap', async () => {
+    const st = new MemStore();
+    for (let i = 0; i < 120; i++) await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota: { ...nota, id: 'OLD-' + i }, photoDataUrl: JPEG, now: new Date('2026-12-11T01:00:00Z') });
+    const fresh = await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota: { ...nota, id: 'NEW' }, photoDataUrl: JPEG, now: new Date('2027-01-05T00:00:00Z') });
+    const n = await cleanupExpiredShares(st, new Date('2027-01-11T00:00:00Z'));
+    eq(st.rows.size, 1); eq(st.files.size, 1); if (!fresh.ok) throw new Error('x'); eq(st.rows.has(fresh.token), true);
+    if (n < 70) throw new Error('terhapus terlalu sedikit ' + n);
+    eq(await cleanupExpiredShares(st, new Date('2027-01-11T00:00:00Z')), 0, 'aman diulang');
   });
   console.log(`\n${pass} lulus, ${fail} gagal`);
   process.exit(fail ? 1 : 0);

@@ -14,7 +14,8 @@ import { isUuid } from '@/domains/sync/mirrorShared';
 import { claimEmployeeSlot, type SessionLockStore } from '@/domains/people/sessionLockCore';
 
 export const SESSION_COOKIE = 'pilin_session';
-const SESSION_TTL_DAYS = 14;
+// Login tetap aktif sampai pengguna menekan Keluar (atau owner mengeluarkan). Batas 1 tahun hanya pengaman.
+const SESSION_TTL_DAYS = 365;
 
 export interface AppSession {
   id: string;

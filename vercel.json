@@ -10,5 +10,11 @@
       ],
       "destination": "/about"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/nota-cleanup",
+      "schedule": "0 20 * * *"
+    }
   ]
 }

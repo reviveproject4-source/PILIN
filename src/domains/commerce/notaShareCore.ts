@@ -96,3 +96,17 @@ export async function readShare(store: NotaShareStore, token: unknown, now: Date
   const photoUrl = row.photo_path ? await store.signedPhotoUrl(row.photo_path, 3600) : null;
   return { status: 'OK', snapshot: row.snapshot, photoUrl, expiresAt: row.expires_at };
 }
+
+
+/** Pembersihan harian: hapus SEMUA link yang sudah lewat masa berlaku beserta fotonya. Mengembalikan jumlah yang dihapus. */
+export async function cleanupExpiredShares(store: NotaShareStore, now: Date = new Date(), maxRounds = 40): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < maxRounds; i++) {
+    const old = await store.listExpired(now, 50);
+    if (old.length === 0) break;
+    await store.deleteExpired(old.map(r => r.token), old.map(r => r.photo_path).filter((p): p is string => !!p));
+    total += old.length;
+    if (old.length < 50) break;
+  }
+  return total;
+}
