@@ -1,7 +1,8 @@
 'use server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getSession } from '@/lib/session';
+import { getSession, createSessionLockStore } from '@/lib/session';
+import { releaseEmployeeSlot } from '@/domains/people/sessionLockCore';
 import { isValidLoginPhone, normalizePhoneLogin, canonicalPhone } from '@/domains/people/employeeCredentials';
 import {
   createSupabaseEmployeeAuthStore,
@@ -546,4 +547,37 @@ export async function deleteLiveEmployeeAction(
     employment_status: 'INACTIVE',
   });
   return { success: res.success, message: res.message };
+}
+
+
+/** Owner: id pegawai yang sedang login (nomornya terkunci di satu perangkat). */
+export async function listLoggedInEmployeeIdsAction(): Promise<{ success: boolean; ids: string[] }> {
+  const guard = await sessionBusiness(['OWNER']);
+  if (!guard.ok) return { success: false, ids: [] };
+  try {
+    const db = createAdminClient();
+    const { data } = await db.from('app_sessions').select('subject_id')
+      .eq('business_id', guard.businessId).eq('subject_type', 'EMPLOYEE')
+      .is('revoked_at', null).gt('expires_at', new Date().toISOString());
+    const ids = Array.from(new Set((data || []).map((r: any) => r.subject_id).filter(Boolean)));
+    return { success: true, ids };
+  } catch {
+    return { success: false, ids: [] };
+  }
+}
+
+/** Owner membebaskan nomor pegawai yang terkunci (mengeluarkan perangkat yang sedang login). */
+export async function releaseEmployeeSessionAction(employeeId: string): Promise<{ success: boolean; message: string }> {
+  const guard = await sessionBusiness(['OWNER']);
+  if (!guard.ok) return { success: false, message: guard.message };
+  try {
+    if (!isUuid(employeeId)) return { success: false, message: 'Data pegawai belum tersimpan di database.' };
+    const db = createAdminClient();
+    const { data: emp } = await db.from('employees').select('id').eq('id', employeeId).eq('business_id', guard.businessId).maybeSingle();
+    if (!emp) return { success: false, message: 'Pegawai tidak ditemukan di usaha ini.' };
+    const n = await releaseEmployeeSlot(createSessionLockStore(), { businessId: guard.businessId, subjectId: employeeId });
+    return { success: true, message: n > 0 ? 'Nomor dibebaskan. Pegawai bisa login lagi dari perangkat mana pun.' : 'Nomor ini sedang tidak login di perangkat mana pun.' };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Gagal membebaskan nomor.' };
+  }
 }

@@ -7,7 +7,7 @@ import {
 } from '@/domains/people/people.types';
 import { PeopleRepository, BranchItem } from '@/domains/people/peopleRepository';
 import { PresensiModule } from './PresensiModule';
-import { resetEmployeePasswordAction } from '@/app/actions/peopleActions';
+import { resetEmployeePasswordAction, listLoggedInEmployeeIdsAction, releaseEmployeeSessionAction } from '@/app/actions/peopleActions';
 
 interface PeopleManagementDashboardProps {
   businessId: string;
@@ -43,6 +43,7 @@ export function PeopleManagementDashboard({
   const [authUsers, setAuthUsers] = useState<{ user_id: string; email: string; role_name?: string }[]>([]);
 
   // Loading & Notification States
+  const [loggedInIds, setLoggedInIds] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -160,6 +161,10 @@ export function PeopleManagementDashboard({
       setEmployees(empData);
       setBranches(branchData);
       setAuthUsers(authUserData);
+      try {
+        const li = await listLoggedInEmployeeIdsAction();
+        setLoggedInIds(li.success ? li.ids : []);
+      } catch { setLoggedInIds([]); }
     } catch (err: any) {
       console.error('Error loading people management data', err);
       setError(err.message || 'Gagal memuat data pegawai & organisasi.');
@@ -356,6 +361,20 @@ export function PeopleManagementDashboard({
       setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
     } catch (err: any) {
       setFeedback({ type: 'error', text: err.message || 'Gagal mereset kata sandi.' });
+    }
+  };
+
+  const handleReleaseEmployee = async (emp: Employee) => {
+    if (typeof window !== 'undefined' && !window.confirm(`Keluarkan ${emp.full_name} dari perangkat yang sedang dipakai? Nomor ini akan bebas dan bisa login lagi.`)) {
+      return;
+    }
+    setFeedback(null);
+    try {
+      const res = await releaseEmployeeSessionAction(emp.id);
+      setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err.message || 'Gagal membebaskan nomor.' });
     }
   };
 
@@ -614,6 +633,9 @@ export function PeopleManagementDashboard({
                         }`}>
                           {emp.employment_status}
                         </span>
+                        {loggedInIds.includes(emp.id) && (
+                          <div className="mt-1 text-[10px] font-bold text-sky-300">Sedang login di 1 perangkat</div>
+                        )}
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
@@ -623,6 +645,14 @@ export function PeopleManagementDashboard({
                           >
                             Edit
                           </button>
+                          {loggedInIds.includes(emp.id) && (
+                            <button
+                              onClick={() => handleReleaseEmployee(emp)}
+                              className="px-2.5 py-1 bg-sky-950/60 hover:bg-sky-900 text-sky-300 font-bold text-xs rounded-lg border border-sky-800/60 transition-all"
+                            >
+                              Keluarkan
+                            </button>
+                          )}
                           <button
                             onClick={() => handleResetEmployeePassword(emp)}
                             className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold text-xs rounded-lg border border-slate-700 transition-all"

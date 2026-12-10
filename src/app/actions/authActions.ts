@@ -13,6 +13,7 @@ import {
   describeFailure,
 } from '@/domains/people/employeeLoginService';
 import { createSession, destroySession, getSession } from '@/lib/session';
+import { SESSION_IN_USE_MESSAGE } from '@/domains/people/sessionLockCore';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { EmailDomainService } from '@/domains/auth/emailService';
 
@@ -123,6 +124,8 @@ export interface VerifyOtpResult {
 export interface TenantLoginResult {
   success: boolean;
   message?: string;
+  /** true bila nomor pegawai sedang login di perangkat lain. */
+  inUse?: boolean;
   /** Hanya pegawai: true bila masih memakai kata sandi awal dan wajib menggantinya. */
   mustChangePassword?: boolean;
   employee?: { id: string; fullName: string; positionName: string };
@@ -840,7 +843,10 @@ export async function verifyTenantLoginAction(
       subjectId: result.employee?.id ?? null,
       displayName: result.employee?.fullName ?? result.tenant.ownerName ?? null,
     });
-    if (!created) {
+    if (created === 'IN_USE') {
+      return { success: false, inUse: true, message: SESSION_IN_USE_MESSAGE };
+    }
+    if (created !== 'OK') {
       console.warn('[authActions] login berhasil tetapi sesi server tidak dibuat (usaha belum ada di database).');
     }
   }
