@@ -1,5 +1,6 @@
 'use client';
 
+import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
 import React, { useState } from 'react';
 import { LogOut, Building2, User, Shield, Wrench, Info, X, RotateCcw } from 'lucide-react';
 import { getLiveCustomersAction } from '@/app/actions/importActions';
@@ -100,7 +101,11 @@ export function DashboardTopBar({
     if (typeof window !== 'undefined') {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
-        if (key && (key.startsWith('pilin_kasir_customers_') || key.includes('customer'))) {
+        // Hanya data milik usaha ini (usaha sungguhan tidak boleh memulihkan dari kunci usaha lain).
+        const allowed = isDemoBusiness(businessId)
+          ? key && (key.startsWith('pilin_kasir_customers_') || key.includes('customer'))
+          : key === `pilin_kasir_customers_${businessId}`;
+        if (key && allowed) {
           try {
             const list = JSON.parse(localStorage.getItem(key) || '[]');
             if (Array.isArray(list)) {
@@ -119,7 +124,7 @@ export function DashboardTopBar({
     }
 
     try {
-      const serverList = await getLiveCustomersAction('ALL');
+      const serverList = await getLiveCustomersAction(isDemoBusiness(businessId) ? 'ALL' : businessId);
       if (serverList && serverList.length > 0) {
         serverList.forEach(s => {
           if (!phoneMap.has(s.phone)) {
@@ -143,13 +148,11 @@ export function DashboardTopBar({
       try {
         const json = JSON.stringify(allRestored);
         localStorage.setItem(`pilin_kasir_customers_${businessId}`, json);
-        localStorage.setItem('pilin_kasir_customers_master', json);
-        localStorage.setItem('pilin_kasir_customers_global_backup', json);
-        localStorage.setItem('pilin_kasir_customers_default', json);
-        localStorage.setItem('pilin_kasir_customers_demo-tenant', json);
-        localStorage.setItem('pilin_kasir_customers_8ec99d6e-3f6f-47d4-910f-265cfe26c609', json);
-        localStorage.setItem('pilin_kasir_customers_tenant-001', json);
-        localStorage.setItem('pilin_kasir_customers_trio-r-laundry', json);
+        if (isDemoBusiness(businessId)) {
+          localStorage.setItem('pilin_kasir_customers_master', json);
+          localStorage.setItem('pilin_kasir_customers_global_backup', json);
+          localStorage.setItem('pilin_kasir_customers_default', json);
+        }
         window.dispatchEvent(new Event('pilin_customer_restored'));
         alert(`Berhasil memulihkan ${allRestored.length} data pelanggan! Halaman akan dimuat ulang.`);
         window.location.reload();

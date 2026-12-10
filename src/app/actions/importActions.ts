@@ -98,8 +98,8 @@ export async function getLiveCustomersAction(businessId: string): Promise<Persis
   if (!allCustomers || allCustomers.length === 0) {
     return [];
   }
-  const filtered = allCustomers.filter(c => c.business_id === businessId || businessId === 'ALL');
-  return filtered.length > 0 ? filtered : allCustomers;
+  // Tenant hanya boleh melihat pelanggannya sendiri. Tidak ada cadangan ke semua pelanggan.
+  return allCustomers.filter(c => c.business_id === businessId || businessId === 'ALL');
 }
 
 export async function saveImportedCustomersAction(

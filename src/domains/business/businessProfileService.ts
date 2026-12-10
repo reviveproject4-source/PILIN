@@ -1,3 +1,4 @@
+import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
 import { saveLiveBusinessProfileAction } from '@/app/actions/businessActions';
 
 export interface BusinessProfileConfig {
@@ -27,6 +28,18 @@ export class BusinessProfileService {
 
   private static inMemoryStore = new Map<string, BusinessProfileConfig>();
 
+  /** Profil awal. Demo memakai contoh; usaha sungguhan mulai netral sampai pemilik mengisi Identitas Usaha. */
+  private static defaultFor(businessId: string): BusinessProfileConfig {
+    if (isDemoBusiness(businessId)) return { ...this.defaultProfile, business_id: businessId };
+    return {
+      ...this.defaultProfile,
+      business_id: businessId,
+      business_name: 'Nama usaha belum diisi',
+      business_address: '',
+      business_phone: '',
+    };
+  }
+
   static getProfile(businessId: string = '8ec99d6e-3f6f-47d4-910f-265cfe26c609'): BusinessProfileConfig {
     if (typeof window !== 'undefined') {
       try {
@@ -38,7 +51,13 @@ export class BusinessProfileService {
           return parsed;
         }
 
-        // 2. Master / Global backup profile
+        // Usaha sungguhan tidak boleh meminjam profil usaha lain (salinan umum / pindai semua kunci).
+        if (!isDemoBusiness(businessId)) {
+          const inMemOwn = this.inMemoryStore.get(businessId);
+          return inMemOwn ? { ...inMemOwn } : this.defaultFor(businessId);
+        }
+
+        // 2. Master / Global backup profile (khusus demo)
         const master = localStorage.getItem('pilin_business_profile_master') ||
                        localStorage.getItem('pilin_business_profile_default');
         if (master) {
@@ -69,7 +88,7 @@ export class BusinessProfileService {
     const inMem = this.inMemoryStore.get(businessId);
     if (inMem) return { ...inMem };
 
-    return { ...this.defaultProfile, business_id: businessId };
+    return this.defaultFor(businessId);
   }
 
   static updateProfile(
@@ -89,12 +108,10 @@ export class BusinessProfileService {
       try {
         const json = JSON.stringify(updated);
         localStorage.setItem(`pilin_business_profile_${businessId}`, json);
-        localStorage.setItem('pilin_business_profile_master', json);
-        localStorage.setItem('pilin_business_profile_default', json);
-        localStorage.setItem('pilin_business_profile_8ec99d6e-3f6f-47d4-910f-265cfe26c609', json);
-        localStorage.setItem('pilin_business_profile_tenant-001', json);
-        localStorage.setItem('pilin_business_profile_demo-tenant', json);
-        localStorage.setItem('pilin_business_profile_trio-r-laundry', json);
+        if (isDemoBusiness(businessId)) {
+          localStorage.setItem('pilin_business_profile_master', json);
+          localStorage.setItem('pilin_business_profile_default', json);
+        }
         window.dispatchEvent(new Event('pilin_business_profile_updated'));
       } catch (e) {
         console.error('Failed to save business profile to localStorage', e);

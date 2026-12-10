@@ -1,5 +1,6 @@
 'use client';
 
+import { refreshNotaShareAction } from '@/app/actions/notaShareActions';
 import React, { useState, useEffect } from 'react';
 import {
   Receipt,
@@ -92,6 +93,8 @@ export function TransaksiPembatalanDashboard({
     );
 
     if (res.success) {
+      // Halaman nota milik konsumen ikut menampilkan "Dibatalkan" (diam bila nota belum punya link).
+      void refreshNotaShareAction({ ...(targetCancelRegular as any), status: 'CANCELLED' }).catch(() => undefined);
       setFeedback({ type: 'success', text: res.message });
       setTargetCancelRegular(null);
       setCancelReason('');

@@ -11,7 +11,7 @@ import { LoginGate } from '@/components/auth/LoginGate';
 import { AccessBlockedScreen } from '@/components/auth/AccessBlockedScreen';
 import { PeopleRepository } from '@/domains/people/peopleRepository';
 import { TenantService } from '@/domains/tenant/tenantService';
-import { logoutAction, restoreSessionAction } from '@/app/actions/authActions';
+import { getSessionBusinessIdAction, logoutAction, restoreSessionAction } from '@/app/actions/authActions';
 
 function MainErpAppContent() {
   const searchParams = useSearchParams();
@@ -45,7 +45,18 @@ function MainErpAppContent() {
     return () => { alive = false; };
   }, []);
 
-  const targetBusinessId = isDemoMode ? 'demo-tenant' : (TenantService.getOnboardingData()?.businessId || '8ec99d6e-3f6f-47d4-910f-265cfe26c609');
+  // Usaha yang aktif diambil dari SESI server, tidak pernah dari tebakan di perangkat atau ID usaha lain.
+  const [sessionBizId, setSessionBizId] = useState<string | null>(null);
+  const [sessionBizFailed, setSessionBizFailed] = useState(false);
+  useEffect(() => {
+    if (isDemoMode || !isAuthenticated) { setSessionBizId(null); setSessionBizFailed(false); return; }
+    let alive = true;
+    getSessionBusinessIdAction()
+      .then(id => { if (!alive) return; if (id) setSessionBizId(id); else setSessionBizFailed(true); })
+      .catch(() => { if (alive) setSessionBizFailed(true); });
+    return () => { alive = false; };
+  }, [isDemoMode, isAuthenticated]);
+  const targetBusinessId = isDemoMode ? 'demo-tenant' : (sessionBizId || '');
 
   useEffect(() => {
     if (demoParam) {
@@ -72,6 +83,8 @@ function MainErpAppContent() {
     if (isAuthenticated && activeRole) {
       if (activeRole === 'OWNER' || isDemoMode) {
         setIsAuthorized(true);
+      } else if (!targetBusinessId) {
+        setIsAuthorized(null);
       } else {
         PeopleRepository.hasAuthorizedEmployeeForRole(targetBusinessId, activeRole).then((authorized) => {
           if (isMounted) setIsAuthorized(authorized);
@@ -124,6 +137,21 @@ function MainErpAppContent() {
   };
 
   if (restoring) {
+    return <div className="min-h-screen bg-slate-950" aria-busy="true" />;
+  }
+
+  // Sudah masuk tetapi usaha dari sesi belum diketahui: jangan tampilkan data usaha apa pun.
+  if (isAuthenticated && !isDemoMode && !targetBusinessId) {
+    if (sessionBizFailed) {
+      return (
+        <div className="min-h-screen bg-slate-900 text-white flex items-center justify-center p-8">
+          <div className="text-center space-y-3">
+            <div className="text-sm font-bold">Sesi tidak ditemukan. Silakan masuk kembali.</div>
+            <button type="button" onClick={handleLogout} className="px-4 py-2 rounded-lg bg-[#F26522] text-white text-xs font-bold">Masuk kembali</button>
+          </div>
+        </div>
+      );
+    }
     return <div className="min-h-screen bg-slate-950" aria-busy="true" />;
   }
 

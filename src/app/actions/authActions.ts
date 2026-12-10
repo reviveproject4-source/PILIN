@@ -884,6 +884,12 @@ export async function restoreSessionAction(): Promise<{
   return { success: true, role: s.role, displayName: s.displayName ?? '', businessId: s.businessId };
 }
 
+/** ID usaha dari SESI server (bukan dari penyimpanan browser). null bila belum masuk. */
+export async function getSessionBusinessIdAction(): Promise<string | null> {
+  const s = await getSession();
+  return s?.businessId ?? null;
+}
+
 /** Keluar: mencabut sesi di server dan menghapus cookie. */
 export async function logoutAction(): Promise<{ success: boolean }> {
   await destroySession();

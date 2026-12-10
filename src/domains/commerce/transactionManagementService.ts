@@ -158,12 +158,12 @@ export class TransactionManagementService {
     },
   ];
 
+  /** Hanya mode demo yang boleh memakai nota contoh dan salinan umum. Usaha sungguhan terisolasi. */
   private static isLegacyOrDemoBusiness(businessId?: string): boolean {
     return (
       !businessId ||
       businessId === 'demo' ||
-      businessId === 'demo-tenant' ||
-      businessId === '8ec99d6e-3f6f-47d4-910f-265cfe26c609'
+      businessId === 'demo-tenant'
     );
   }
 
@@ -216,6 +216,7 @@ export class TransactionManagementService {
         }
       } catch {}
     }
+    // Nota contoh hanya untuk demo. Usaha sungguhan selalu mulai kosong.
     return this.isLegacyOrDemoBusiness(businessId) ? [...this.defaultTransactions] : [];
   }
 

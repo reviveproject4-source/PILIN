@@ -1,5 +1,6 @@
 'use client';
 
+import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
 import React, { useState, useRef, useEffect } from 'react';
 import { 
   Upload, Download, FileSpreadsheet, CheckCircle2, AlertCircle, 
@@ -71,8 +72,9 @@ export function DataImportExportManager({
     if (typeof window !== 'undefined') {
       try {
         const savedCust = localStorage.getItem(`pilin_kasir_customers_${businessId}`) ||
-                          localStorage.getItem('pilin_kasir_customers_master') ||
-                          localStorage.getItem('pilin_kasir_customers_global_backup');
+                          (isDemoBusiness(businessId)
+                            ? localStorage.getItem('pilin_kasir_customers_master') || localStorage.getItem('pilin_kasir_customers_global_backup')
+                            : null);
         if (savedCust) {
           const parsed = JSON.parse(savedCust);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -118,8 +120,8 @@ export function DataImportExportManager({
     }
 
     if (!loadedCust) {
-      // Bengkel Tas Sepatu & demo get default sample if fresh; new tenants start 100% EMPTY!
-      if (businessId === '8ec99d6e-3f6f-47d4-910f-265cfe26c609' || businessId === 'demo-tenant') {
+      // Pelanggan contoh hanya untuk demo. Semua usaha sungguhan mulai kosong.
+      if (isDemoBusiness(businessId)) {
         setCurrentCustomers(DEFAULT_POS_CUSTOMERS);
       } else {
         setCurrentCustomers([]);

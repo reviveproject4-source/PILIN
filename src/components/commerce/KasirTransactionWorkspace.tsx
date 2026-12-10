@@ -36,6 +36,11 @@ const samePhone = (a?: string | null, b?: string | null): boolean => {
 };
 import { IndustryTemplateService, IndustryCategory, IndustryTemplate } from '@/domains/retention/industryTemplateService';
 import { TransactionManagementService, RegularTransactionItem, DepositTopupItem } from '@/domains/commerce/transactionManagementService';
+import { MIN_QTY, lineTotal } from '@/domains/commerce/quantity';
+import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
+import { createNotaShareAction, refreshNotaShareAction } from '@/app/actions/notaShareActions';
+import { toShareJpegDataUrl } from '@/domains/commerce/notaPhotoClient';
+import { QtyInput } from './QtyInput';
 import { PromoManagementService, PromoBundleConfig, PromoBasicItem, PromoGeneralItem, PromoVoucherItem } from '@/domains/promo/promoManagementService';
 
 interface KasirTransactionWorkspaceProps {
@@ -298,7 +303,7 @@ export function KasirTransactionWorkspace({
 
   // Multi-tier customer initial loader (searches tenant key, global backups, and all local keys)
   const loadInitialCustomers = (bizId: string): PosCustomerItem[] => {
-    if (typeof window === 'undefined') return DEFAULT_POS_CUSTOMERS;
+    if (typeof window === 'undefined') return isDemoBusiness(bizId) ? DEFAULT_POS_CUSTOMERS : [];
     try {
       // 1. Direct tenant match
       const saved = localStorage.getItem(`pilin_kasir_customers_${bizId}`);
@@ -307,7 +312,10 @@ export function KasirTransactionWorkspace({
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
 
-      // 2. Master / Global Backup key
+      // Usaha sungguhan: hanya data milik sendiri. Tidak ada salinan umum, tidak ada pindai kunci usaha lain.
+      if (!isDemoBusiness(bizId)) return [];
+
+      // 2. Master / Global Backup key (khusus demo)
       const master = localStorage.getItem('pilin_kasir_customers_master') ||
                      localStorage.getItem('pilin_kasir_customers_global_backup');
       if (master) {
@@ -341,7 +349,7 @@ export function KasirTransactionWorkspace({
     } catch {
       // fallback
     }
-    return DEFAULT_POS_CUSTOMERS;
+    return isDemoBusiness(bizId) ? DEFAULT_POS_CUSTOMERS : [];
   };
 
   // Customer DB Local State with Multi-Tier LocalStorage & Server Persistence
@@ -352,13 +360,11 @@ export function KasirTransactionWorkspace({
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(`pilin_kasir_customers_${businessId}`, JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_trio-r-laundry', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_8ec99d6e-3f6f-47d4-910f-265cfe26c609', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_tenant-001', JSON.stringify(list));
-        localStorage.setItem('pilin_kasir_customers_demo-tenant', JSON.stringify(list));
+        if (isDemoBusiness(businessId)) {
+          localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(list));
+          localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(list));
+          localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(list));
+        }
       } catch {
         // ignore
       }
@@ -397,9 +403,11 @@ export function KasirTransactionWorkspace({
           if (typeof window !== 'undefined') {
             try {
               localStorage.setItem(`pilin_kasir_customers_${businessId}`, JSON.stringify(merged));
-              localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(merged));
-              localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(merged));
-              localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(merged));
+              if (isDemoBusiness(businessId)) {
+                localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(merged));
+                localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(merged));
+                localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(merged));
+              }
             } catch {}
           }
           return merged;
@@ -652,8 +660,8 @@ export function KasirTransactionWorkspace({
     const found = catalog.find(c => c.nama.toLowerCase() === targetName.toLowerCase()) || catalog.find(c => c.nama === targetName);
 
     const finalPrice = found ? found.base_harga : (servicePrice || 0);
-    const finalQty = Math.max(1, qty);
-    const itemSubtotal = finalPrice * finalQty;
+    const finalQty = Math.max(MIN_QTY, qty);
+    const itemSubtotal = lineTotal(finalPrice, finalQty);
     const isService = found ? found.item_type !== 'PRODUCT' : true;
 
     const newItem: PosOrderItem = {
@@ -1112,6 +1120,8 @@ export function KasirTransactionWorkspace({
     const res = settle(target, method, new Date().toISOString());
     if (!res.ok) return res.error;
     saveRecentTransactions(recentTransactions.map(t => (t.id === id ? res.trx : t)));
+    // Halaman nota milik konsumen ikut menampilkan status lunas (diam bila nota belum punya link).
+    if (!isDemo) void refreshNotaShareAction(res.trx as any).catch(() => undefined);
     try {
       TransactionManagementService.settleRegularTransaction(businessId, id, method, res.trx.settled_at as string);
     } catch (err) {
@@ -1233,7 +1243,7 @@ export function KasirTransactionWorkspace({
       const found = catalog.find(c => c.nama.toLowerCase() === targetName.toLowerCase()) || catalog.find(c => c.nama === targetName);
       const isService = found ? found.item_type !== 'PRODUCT' : true;
       const finalPrice = found ? found.base_harga : (servicePrice || 0);
-      const finalQty = Math.max(1, qty);
+      const finalQty = Math.max(MIN_QTY, qty);
       finalItems = [{
         id: `item-${Date.now()}`,
         catalog_id: found ? found.id : `custom-${Date.now()}`,
@@ -1245,7 +1255,7 @@ export function KasirTransactionWorkspace({
         duration_val: isService ? (found?.duration_val || 1) : undefined,
         duration_unit: isService ? (found?.duration_unit || 'HARI') : undefined,
         estimatedCompletion: isService ? (estimatedCompletion || (found ? calculateDefaultCompletion(found.duration_val, found.duration_unit, found.duration_hours) : '')) : undefined,
-        subtotal: finalPrice * finalQty,
+        subtotal: lineTotal(finalPrice, finalQty),
       }];
     }
 
@@ -1785,7 +1795,7 @@ export function KasirTransactionWorkspace({
   };
 
   // Generate WA Nota Text with official business sender sign-off
-  const generateWaReceiptText = (trx: TransactionRecord) => {
+  const generateWaReceiptText = (trx: TransactionRecord, shareLink?: string | null) => {
     const profile = businessProfile || BusinessProfileService.getProfile(businessId);
     const completionSection = trx.estimatedCompletion
       ? `TANGGAL SELESAI:\n*${trx.estimatedCompletion}*\n--------------------------------\n`
@@ -1848,20 +1858,38 @@ ${itemsLines}
 STATUS PEMBAYARAN:
 ${paymentLines}
 --------------------------------
-Syarat & Ketentuan:
+${shareLink ? `Lihat foto barang & rincian nota:\n${shareLink}\n(Link berlaku 30 hari)\n--------------------------------\n` : ''}Syarat & Ketentuan:
 ${profile.terms_and_conditions}
 
 --------------------------------
 Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
   };
 
-  const handleSendDirectWaReceipt = (trx: TransactionRecord) => {
+  // Link nota (foto + rincian) hanya dibuat untuk nota yang punya foto barang. Gagal = WA tetap terkirim tanpa link.
+  const buildNotaShareLink = async (trx: TransactionRecord): Promise<{ link: string | null; note?: string }> => {
+    if (isDemo || !trx.itemPhotoUrl) return { link: null };
+    const jpeg = await toShareJpegDataUrl(trx.itemPhotoUrl);
+    if (!jpeg) return { link: null, note: 'Foto tidak bisa disiapkan, nota dikirim tanpa link.' };
+    try {
+      const res = await createNotaShareAction(trx as any, jpeg);
+      if (res.ok) return { link: res.url };
+      return { link: null, note: 'Link nota belum bisa dibuat (cek internet), nota dikirim tanpa link.' };
+    } catch {
+      return { link: null, note: 'Link nota belum bisa dibuat (cek internet), nota dikirim tanpa link.' };
+    }
+  };
+
+  const handleSendDirectWaReceipt = async (trx: TransactionRecord) => {
     const profile = businessProfile || BusinessProfileService.getProfile(businessId);
-    const text = generateWaReceiptText(trx);
+    if (!isDemo && trx.itemPhotoUrl) {
+      setFeedback({ type: 'success', text: 'Menyiapkan link nota…' });
+    }
+    const { link, note } = await buildNotaShareLink(trx);
+    const text = generateWaReceiptText(trx, link);
     RetentionDomainService.openDirectWhatsApp(trx.phone, text);
     setFeedback({
-      type: 'success',
-      text: `Membuka WhatsApp resmi Toko (${profile.business_phone}) ke pelanggan ${trx.customer} (${trx.phone}). Silakan langsung tekan kirim di WhatsApp.`,
+      type: note ? 'error' : 'success',
+      text: `Membuka WhatsApp resmi Toko (${profile.business_phone}) ke pelanggan ${trx.customer} (${trx.phone}). Silakan langsung tekan kirim di WhatsApp.${link ? ' Link nota ikut terkirim.' : ''}${note ? ' ' + note : ''}`,
     });
   };
 
@@ -2407,12 +2435,10 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                 <label className="text-xs font-medium text-slate-700 dark:text-slate-400 block mb-1">
                   Jumlah ({catalog.find(c => c.nama === selectedService)?.pricing_unit || 'Qty'}):
                 </label>
-                <input
-                  type="number"
-                  min={1}
+                <QtyInput
                   value={qty}
                   disabled={catalog.length === 0}
-                  onChange={e => setQty(parseInt(e.target.value, 10) || 1)}
+                  onChange={setQty}
                   className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50"
                 />
               </div>
@@ -2461,7 +2487,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
             <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-300 dark:border-slate-800 flex justify-between items-center">
               <span className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase">Total Pembayaran:</span>
-              <span className="text-xl font-black text-emerald-600 dark:text-emerald-400">Rp {(servicePrice * qty).toLocaleString('id-ID')}</span>
+              <span className="text-xl font-black text-emerald-600 dark:text-emerald-400">Rp {lineTotal(servicePrice, qty).toLocaleString('id-ID')}</span>
             </div>
 
             <button
@@ -4556,11 +4582,9 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                           Jumlah ({catalog.find(c => c.nama === selectedService)?.pricing_unit || 'Qty'}):
                         </label>
                         <div className="flex gap-2">
-                          <input
-                            type="number"
-                            min={1}
+                          <QtyInput
                             value={qty}
-                            onChange={e => setQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                            onChange={setQty}
                             className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-lg p-2.5 text-xs text-slate-900 dark:text-white font-bold text-center focus:outline-none focus:border-blue-500"
                           />
                         </div>

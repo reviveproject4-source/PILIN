@@ -1,3 +1,4 @@
+import { isDemoBusiness } from '@/domains/tenant/tenantIsolation';
 import * as XLSX from 'xlsx';
 import { normalizePhoneNumber } from '@/lib/normalizePhoneNumber';
 import { extractSalutation, formatCustomerName } from '@/lib/salutationHelper';
@@ -526,8 +527,8 @@ export class ImportExportService {
 
     // Strict tenant isolation: only demo tenant or Bengkel Tas Sepatu gets default sample customers if empty!
     // A laundry business (e.g. tenant-001 or any user tenant) starts with 100% pure imported customers.
-    const isDemoOrBengkel = businessId === '8ec99d6e-3f6f-47d4-910f-265cfe26c609' || businessId === 'demo-tenant';
-    if (existingList.length === 0 && isDemoOrBengkel) {
+    // Pelanggan contoh hanya untuk demo. Usaha sungguhan (termasuk Bengkel) mulai kosong.
+    if (existingList.length === 0 && isDemoBusiness(businessId)) {
       existingList = [...DEFAULT_POS_CUSTOMERS];
     }
 
@@ -586,9 +587,11 @@ export class ImportExportService {
     if (typeof window !== 'undefined') {
       try {
         localStorage.setItem(storageKey, JSON.stringify(existingList));
-        localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(existingList));
-        localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(existingList));
-        localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(existingList));
+        if (isDemoBusiness(businessId)) {
+          localStorage.setItem('pilin_kasir_customers_master', JSON.stringify(existingList));
+          localStorage.setItem('pilin_kasir_customers_global_backup', JSON.stringify(existingList));
+          localStorage.setItem('pilin_kasir_customers_default', JSON.stringify(existingList));
+        }
       } catch (err) {
         console.error('Failed to save imported customers to localStorage', err);
       }
