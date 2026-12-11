@@ -73,12 +73,15 @@ export function SpkBoardModal<T extends NoteLike>({ notes, config, progress, onS
       <div className="text-[11px] text-slate-500">Tahap: {config.stages.join(' → ')}</div>
       <div className="space-y-2 overflow-y-auto flex-1 min-h-0">
         {shown.length === 0 ? <div className="p-6 text-center text-slate-400 text-xs">Tidak ada nota.</div> : shown.map(r => (
-          <div key={r.trx.id} className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-xs space-y-2">
+          <div key={r.trx.id} className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs space-y-2.5 shadow-sm">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
-                <div className="font-bold text-slate-900 dark:text-white break-words">{r.trx.customer}</div>
-                <div className="text-[11px] text-slate-500 font-mono">{r.trx.id}</div>
-                <div className="text-[11px] text-slate-500">Estimasi selesai: {fmt(r.trx.estimatedCompletion) || '-'}</div>
+                <div className="font-bold text-sm text-slate-900 dark:text-white break-words">{r.trx.customer}</div>
+                <div className="mt-1.5 rounded-xl border border-slate-200 dark:border-slate-800 p-2 space-y-1">
+                  <div className="flex items-center gap-2"><span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold text-[10px]">REG</span><span className="font-mono text-slate-400 truncate">{r.trx.id}</span></div>
+                  <div className="flex justify-between gap-2"><span className="text-slate-500">Masuk</span><span>{fmt(r.trx.date) || '-'}</span></div>
+                  <div className="flex justify-between gap-2"><span className="text-slate-500">Estimasi</span><span>{fmt(r.trx.estimatedCompletion) || '-'}</span></div>
+                </div>
               </div>
               <div className="text-right shrink-0 space-y-1">
                 <span className={`inline-block px-2 py-0.5 rounded-full font-bold text-[11px] ${r.isDone ? 'bg-emerald-100 text-emerald-800' : r.late ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>
@@ -134,7 +137,7 @@ export function CrmNotifSelesaiPanel<T extends NoteLike>({ notes, config, progre
         {shown.length === 0 ? <div className="p-6 text-center text-slate-400 text-xs bg-slate-50 dark:bg-slate-950 rounded-xl">Tidak ada nota.</div> : shown.map(r => {
           const msg = renderTemplate(config.wa_template, { nama: r.trx.customer, nota: r.trx.id, usaha: businessName, total: rp(r.trx.total), tanggal: fmt(r.trx.estimatedCompletion) });
           return (
-            <div key={r.trx.id} className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between gap-3">
+            <div key={r.trx.id} className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between gap-3 shadow-sm">
               <div className="min-w-0 flex-1">
                 <div className="font-bold text-slate-900 dark:text-white break-words">{r.trx.customer}</div>
                 <div className="text-[11px] text-slate-500 font-mono">{r.trx.id}</div>

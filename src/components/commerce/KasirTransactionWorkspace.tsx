@@ -1169,6 +1169,24 @@ export function KasirTransactionWorkspace({
     return null;
   };
 
+  // Buka form Buat Nota dari Beranda (isi sama persis dengan tombol lama).
+  const handleOpenPosFromHome = () => {
+    if (orderItems.length === 0) {
+      setSelectedCustomerId('');
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomerAddress('');
+      setSelectedSalutation('Kak');
+      setSelectedService('');
+      setServiceSearchText('');
+      setServicePrice(0);
+      setEstimatedCompletion('');
+    }
+    setShowCustomerSuggestions(false);
+    setShowServiceSuggestions(false);
+    setShowPosModal(true);
+  };
+  const todayNoteCount = useMemo(() => { const d = new Date(); return recentTransactions.filter(t => { if (!t.date) return false; const x = new Date(t.date); return x.getFullYear() === d.getFullYear() && x.getMonth() === d.getMonth() && x.getDate() === d.getDate(); }).length; }, [recentTransactions]);
   const settleTodoCount = useMemo(() => recentTransactions.filter(t => needsAction(t)).length, [recentTransactions]);
   const spkHome = useMemo(() => spkCounts(buildSpkRows(recentTransactions as any[], spkProgress, spkConfig.stages)), [recentTransactions, spkProgress, spkConfig.stages]);
   const uangEntries = useMemo(() => showUangModal
@@ -1944,225 +1962,93 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
         </div>
       )}
 
-      {/* BERANDA MAIN VIEW */}
+      {/* BERANDA MAIN VIEW (tampilan baru, disetujui 11 Des 2026) */}
       {activeBottomNav === 'BERANDA' && (
-        <div className="space-y-6">
-
-          {/* MAIN ACTION BUTTONS: [Buat Nota Reguler] [Top-Up Deposit] [SPK Kerja] [Pengambilan Barang] */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (orderItems.length === 0) {
-                  setSelectedCustomerId('');
-                  setCustomerName('');
-                  setCustomerPhone('');
-                  setCustomerAddress('');
-                  setSelectedSalutation('Kak');
-                  setSelectedService('');
-                  setServiceSearchText('');
-                  setServicePrice(0);
-                  setEstimatedCompletion('');
-                }
-                setShowCustomerSuggestions(false);
-                setShowServiceSuggestions(false);
-                setShowPosModal(true);
-              }}
-              className="p-3.5 sm:p-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
-            >
-              <PlusCircle className="w-5 h-5 shrink-0" />
-              <span>Buat Nota Reguler</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenStandaloneTopup()}
-              className="p-3.5 sm:p-4 bg-indigo-600 hover:bg-indigo-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
-            >
-              <Wallet className="w-5 h-5 shrink-0" />
-              <span>Top-Up Deposit</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSpkModal(true)}
-              className="p-3.5 sm:p-4 bg-amber-600 hover:bg-amber-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
-            >
-              <Wrench className="w-5 h-5 shrink-0" />
-              <span>SPK ({spkHome.inProcess})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSettleModal(true)}
-              className="relative p-3.5 sm:p-4 bg-blue-600 hover:bg-blue-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
-            >
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              <span>Pelunasan &amp; Pengambilan</span>
-              {settleTodoCount > 0 && (
-                <span className="absolute -top-1.5 -right-1.5 min-w-[22px] h-[22px] px-1 rounded-full bg-red-600 text-white text-[11px] font-black flex items-center justify-center">{settleTodoCount}</span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowHistoryModal(true)}
-              className="p-3.5 sm:p-4 bg-slate-700 hover:bg-slate-600 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center col-span-2 sm:col-span-1"
-            >
-              <FileText className="w-5 h-5 shrink-0" />
-              <span>Rekap Transaksi ({recentTransactions.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowUangModal(true)}
-              className="p-3.5 sm:p-4 bg-teal-600 hover:bg-teal-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center col-span-2 sm:col-span-1"
-            >
-              <Banknote className="w-5 h-5 shrink-0" />
-              <span>Uang Diterima</span>
-            </button>
-          </div>
-
-          {/* NOTIFIKASI OPERASIONAL NOTA (KUMULATIF) */}
-          <div className="space-y-3">
-            <div className="text-xs font-extrabold text-slate-500 uppercase tracking-wider px-1">
-              Notifikasi Operasional Nota
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Card 1: Nota Harus Selesai Hari Ini */}
-              <div
-                onClick={() => setShowSpkModal(true)}
-                className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/50 hover:border-amber-500 rounded-2xl p-4 shadow-sm transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
-                    <Clock className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                      Nota Harus Selesai
-                    </div>
-                    <div className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                      {spkHome.dueToday} <span className="text-xs font-normal text-slate-500">Nota</span>
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-amber-500 transition-colors" />
-              </div>
-
-              {/* Card 2: Nota Terlambat (Overdue SLA) */}
-              <div
-                onClick={() => setShowSpkModal(true)}
-                className={`border rounded-2xl p-4 shadow-sm transition-all cursor-pointer flex items-center justify-between group ${
-                  spkHome.late > 0
-                    ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-900/60 hover:border-rose-500'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-                    spkHome.late > 0
-                      ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-400 animate-pulse'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                  }`}>
-                    <AlertTriangle className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                      Nota Terlambat
-                    </div>
-                    <div className={`text-2xl font-black ${spkHome.late > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
-                      {spkHome.late} <span className="text-xs font-normal text-slate-500">Nota</span>
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-rose-500 transition-colors" />
-              </div>
-
-              {/* Card 3: Pesanan Siap Diambil */}
-              <div
-                onClick={() => { setActiveBottomNav('CRM'); setPromoCrmSubTab('NOTIF_SELESAI'); }}
-                className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/50 hover:border-blue-500 rounded-2xl p-4 shadow-sm transition-all cursor-pointer flex items-center justify-between group"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
-                    <CheckCircle2 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                      Siap Diambil
-                    </div>
-                    <div className="text-2xl font-black text-blue-600 dark:text-blue-400">
-                      {spkHome.readyPickup} <span className="text-xs font-normal text-slate-500">Pesanan</span>
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 transition-colors" />
-              </div>
-            </div>
-          </div>
-
-          {/* RINGKASAN TRANSAKSI HARI INI CARD */}
-          <div
-            onClick={() => setShowHistoryModal(true)}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm hover:border-emerald-500 transition-all cursor-pointer group space-y-3"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                <span className="font-extrabold text-base text-slate-900 dark:text-white">Transaksi Hari Ini</span>
-              </div>
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 group-hover:translate-x-1 transition-transform">
-                <span>Riwayat Nota</span>
-                <ArrowRight className="w-4 h-4" />
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-4 pt-1">
-              <div className="bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Transaksi Hari Ini</div>
-                <div className="text-2xl font-black text-slate-900 dark:text-white pt-1">{recentTransactions.length} <span className="text-xs font-normal text-slate-500">Transaksi</span></div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-950 p-3.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Total Nota</div>
-                <div className="text-2xl font-black text-slate-900 dark:text-white pt-1">{recentTransactions.length} <span className="text-xs font-normal text-slate-500">Nota</span></div>
-              </div>
-            </div>
-            <div className="text-[11px] text-slate-400 text-center font-medium pt-1">
-              Klik untuk membuka Riwayat Nota Transaksi →
-            </div>
-          </div>
-
-          {/* MENU UTAMA KASIR */}
-          <div className="space-y-3">
-            <div className="text-xs font-extrabold text-slate-500 uppercase tracking-wider px-1">Menu Utama</div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <button
-                type="button"
-                onClick={() => setShowStatsModal(true)}
-                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-emerald-500 shadow-sm transition-all text-left flex items-center justify-between group cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
-                    <BarChart3 className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-bold text-sm text-slate-900 dark:text-white">Statistik</div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-500 transition-colors" />
+        <div className="space-y-5">
+          {/* 4 MENU UTAMA BERIKON */}
+          <div className="grid grid-cols-4 gap-2 sm:gap-3">
+            {([
+              { label: 'Buat Nota', icon: <PlusCircle className="w-7 h-7" />, tone: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-950/50', badge: 0, onClick: () => handleOpenPosFromHome() },
+              { label: 'Proses SPK', icon: <Wrench className="w-7 h-7" />, tone: 'text-amber-600 bg-amber-50 dark:bg-amber-950/50', badge: spkHome.inProcess, onClick: () => setShowSpkModal(true) },
+              { label: 'Ambil & Pelunasan', icon: <CheckCircle2 className="w-7 h-7" />, tone: 'text-blue-700 bg-blue-50 dark:bg-blue-950/50', badge: settleTodoCount, onClick: () => setShowSettleModal(true) },
+              { label: 'Top Up Deposit', icon: <Wallet className="w-7 h-7" />, tone: 'text-indigo-600 bg-indigo-50 dark:bg-indigo-950/50', badge: 0, onClick: () => handleOpenStandaloneTopup() },
+            ] as const).map(m => (
+              <button key={m.label} type="button" onClick={m.onClick as any}
+                className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-1 py-3 shadow-sm flex flex-col items-center gap-2 cursor-pointer active:scale-95 transition-all hover:border-blue-400">
+                <span className={`w-12 h-12 rounded-2xl flex items-center justify-center ${m.tone}`}>{m.icon}</span>
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 leading-tight text-center">{m.label}</span>
+                {m.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-1 min-w-[22px] h-[22px] px-1 rounded-full bg-orange-500 text-white text-[11px] font-black flex items-center justify-center">{m.badge}</span>
+                )}
               </button>
+            ))}
+          </div>
 
-              <button
-                type="button"
-                onClick={() => setShowMemberModal(true)}
-                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-emerald-500 shadow-sm transition-all text-left flex items-center justify-between group cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
-                    <UserPlus className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-bold text-sm text-slate-900 dark:text-white">Pendaftaran Member</div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 transition-colors" />
+          {/* TRANSAKSI HARI INI */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3">
+            <button type="button" onClick={() => setShowHistoryModal(true)} className="w-full flex items-center justify-between text-left cursor-pointer">
+              <div>
+                <div className="text-base font-bold text-slate-900 dark:text-white">Transaksi Hari Ini</div>
+                <div className="text-xs text-slate-500">{new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })} · {todayNoteCount} nota</div>
+              </div>
+              <ChevronRight className="w-5 h-5 text-slate-400" />
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setShowSpkModal(true)} className="row-span-2 text-left border border-slate-200 dark:border-slate-800 rounded-xl p-3 cursor-pointer hover:border-rose-400">
+                <div className="text-base text-slate-800 dark:text-slate-200"><span className={`text-2xl font-black ${spkHome.late > 0 ? 'text-rose-600' : 'text-slate-700 dark:text-slate-300'}`}>{spkHome.late}</span> Terlambat</div>
+                <div className="text-[11px] text-slate-500 mt-2">Selesaikan melalui <b>Proses SPK</b></div>
               </button>
+              <button type="button" onClick={() => setShowSpkModal(true)} className="text-left border border-slate-200 dark:border-slate-800 rounded-xl p-3 cursor-pointer hover:border-amber-400">
+                <span className="text-xl font-black text-slate-900 dark:text-white">{spkHome.dueToday}</span> <span className="text-sm text-slate-700 dark:text-slate-300">Harus Selesai</span>
+              </button>
+              <button type="button" onClick={() => { setActiveBottomNav('CRM'); setPromoCrmSubTab('NOTIF_SELESAI'); }} className="text-left border border-slate-200 dark:border-slate-800 rounded-xl p-3 cursor-pointer hover:border-orange-400">
+                <span className="text-xl font-black text-orange-500">{spkHome.readyPickup}</span> <span className="text-sm text-slate-700 dark:text-slate-300">Siap Diambil</span>
+              </button>
+            </div>
+          </div>
 
+          {/* MENU OUTLET */}
+          <div className="space-y-2">
+            <div className="px-1">
+              <div className="text-base font-bold text-slate-900 dark:text-white">Menu Outlet</div>
+              <div className="text-xs text-slate-500">Fitur yang paling sering digunakan</div>
+            </div>
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
+              {([
+                { label: 'Rekap Transaksi', icon: <FileText className="w-6 h-6" />, onClick: () => setShowHistoryModal(true) },
+                { label: 'Uang Diterima', icon: <Banknote className="w-6 h-6" />, onClick: () => setShowUangModal(true) },
+                { label: 'Statistik', icon: <BarChart3 className="w-6 h-6" />, onClick: () => setShowStatsModal(true) },
+              ] as const).map(m => (
+                <button key={m.label} type="button" onClick={m.onClick}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl py-3 px-1 flex flex-col items-center gap-1.5 cursor-pointer hover:border-blue-400 active:scale-95 transition-all">
+                  <span className="text-blue-900 dark:text-blue-300">{m.icon}</span>
+                  <span className="text-xs text-slate-800 dark:text-slate-200 text-center leading-tight">{m.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* MENU LAINNYA */}
+          <div className="space-y-2">
+            <div className="text-base font-bold text-slate-900 dark:text-white px-1">Menu Lainnya</div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-100 dark:divide-slate-800 shadow-sm">
+              {([
+                { t: 'Pendaftaran Member', d: 'Daftarkan konsumen jadi member', icon: <UserPlus className="w-5 h-5" />, badge: 0, onClick: () => setShowMemberModal(true) },
+                { t: 'Notif Nota Selesai', d: 'Kirim WA ke konsumen saat nota selesai', icon: <Send className="w-5 h-5" />, badge: spkHome.readyPickup, onClick: () => { setActiveBottomNav('CRM'); setPromoCrmSubTab('NOTIF_SELESAI'); } },
+                { t: 'Promo & Voucher', d: 'Promo general dan voucher konsumen loyal', icon: <Gift className="w-5 h-5" />, badge: 0, onClick: () => { setActiveBottomNav('CRM'); setPromoCrmSubTab('PROMO_GENERAL'); } },
+                { t: 'Pengingat WA', d: 'Pengingat untuk konsumen', icon: <Clock className="w-5 h-5" />, badge: 0, onClick: () => { setActiveBottomNav('CRM'); setPromoCrmSubTab('OVERDUE_WA'); } },
+              ] as const).map(m => (
+                <button key={m.t} type="button" onClick={m.onClick} className="w-full px-4 py-3 flex items-center gap-3 text-left cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                  <span className="text-blue-900 dark:text-blue-300">{m.icon}</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-slate-900 dark:text-white">{m.t}</span>
+                    <span className="block text-[11px] text-slate-500">{m.d}</span>
+                  </span>
+                  {m.badge > 0
+                    ? <span className="min-w-[22px] h-[22px] px-1 rounded-full bg-orange-500 text-white text-[11px] font-black flex items-center justify-center">{m.badge}</span>
+                    : <ChevronRight className="w-4 h-4 text-slate-400" />}
+                </button>
+              ))}
             </div>
           </div>
         </div>
