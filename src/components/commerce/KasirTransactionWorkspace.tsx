@@ -479,7 +479,7 @@ export function KasirTransactionWorkspace({
 
   // Catalog & POS Form State
   const [catalog, setCatalog] = useState<ServiceCatalogItem[]>(() => {
-    return isDemo ? ServiceCatalogService.getDefaultCatalogForDemo() : ServiceCatalogService.getMasterCatalog();
+    return isDemo ? ServiceCatalogService.getDefaultCatalogForDemo() : ServiceCatalogService.getMasterCatalog(businessId);
   });
   const [isNewCustomerMode, setIsNewCustomerMode] = useState<boolean>(false);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -882,7 +882,7 @@ export function KasirTransactionWorkspace({
 
   React.useEffect(() => {
     const refreshCatalog = () => {
-      const items = isDemo ? ServiceCatalogService.getDefaultCatalogForDemo() : ServiceCatalogService.getMasterCatalog();
+      const items = isDemo ? ServiceCatalogService.getDefaultCatalogForDemo() : ServiceCatalogService.getMasterCatalog(businessId);
       setCatalog(items);
       if (items.length > 0) {
         setSelectedService(prev => {
@@ -1510,7 +1510,7 @@ export function KasirTransactionWorkspace({
 
     // Auto-schedule sharp CRM reminder & decrement retail stock for each item in nota
     try {
-      const masterCatalog = ServiceCatalogService.getMasterCatalog();
+      const masterCatalog = ServiceCatalogService.getMasterCatalog(businessId);
       finalItems.forEach(it => {
         const matched = masterCatalog.find(c => c.nama.toLowerCase() === it.service.toLowerCase());
         const itemType = it.item_type || matched?.item_type || 'SERVICE';
@@ -1537,7 +1537,7 @@ export function KasirTransactionWorkspace({
           if (matched) {
             const currentStock = matched.stock_qty ?? 10;
             const newStock = Math.max(0, currentStock - it.qty);
-            ServiceCatalogService.updateMasterService(matched.id, { stock_qty: newStock });
+            ServiceCatalogService.updateMasterService(matched.id, { stock_qty: newStock }, businessId);
           }
         }
       });

@@ -246,16 +246,16 @@ export class ServiceCatalogService {
           if (legacySaved !== null) {
             const parsed = JSON.parse(legacySaved);
             if (Array.isArray(parsed)) {
-              const liveItems = parsed
-                .filter(item => item.business_id === bizId || (!item.id.startsWith('srv-00000000-') && !item.id.startsWith('prod-00000000-')))
-                .map(item => ({ ...item, business_id: bizId }));
+              // Isolasi: hanya layanan yang memang milik Bengkel. Layanan usaha lain di kunci lama tidak ikut terbawa.
+              const liveItems = parsed.filter(item => item.business_id === bizId);
               this.tenantCatalogs.set(bizId, liveItems);
               localStorage.setItem(storageKey, JSON.stringify(liveItems));
               return [...liveItems];
             }
           }
-          // Seed Bengkel Tas Sepatu default catalog if pristine
-          const bengkelItems = DEFAULT_CATALOG.filter(i => i.business_id === bizId);
+          // Katalog contoh bawaan berisi layanan laundry (milik demo), bukan layanan Bengkel:
+          // Bengkel yang masih kosong mulai dengan katalog kosong, diisi owner sendiri.
+          const bengkelItems: ServiceCatalogItem[] = [];
           this.tenantCatalogs.set(bizId, bengkelItems);
           localStorage.setItem(storageKey, JSON.stringify(bengkelItems));
           return [...bengkelItems];
