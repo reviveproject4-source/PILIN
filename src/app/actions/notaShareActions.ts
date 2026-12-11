@@ -15,7 +15,7 @@ async function businessNameOf(businessId: string): Promise<string> {
 export type CreateNotaShareActionResult = CreateShareResult | { ok: false; reason: 'NO_SESSION' | 'SERVER_ERROR' };
 
 /** Buat (atau perbarui) link nota + unggah foto. Usaha diambil dari SESI, bukan dari parameter. */
-export async function createNotaShareAction(nota: NotaShareInput, photoDataUrl: string): Promise<CreateNotaShareActionResult> {
+export async function createNotaShareAction(nota: NotaShareInput, photoDataUrl: string | null): Promise<CreateNotaShareActionResult> {
   const session = await getSession();
   if (!session) return { ok: false, reason: 'NO_SESSION' };
   try {

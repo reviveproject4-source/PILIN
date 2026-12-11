@@ -6,6 +6,7 @@ import { ownerSummary, mergeNotes, noteTime, omzetSeries, type Periode } from '@
 import { remainingOf } from '@/domains/commerce/settlement';
 import { buildSpkRows, spkCounts } from '@/domains/work/spkFlow';
 import { loadSpkConfig, loadSpkProgress, SPK_CHANGED_EVENT } from '@/domains/work/spkStore';
+import { MIRROR_UPDATED_EVENT } from '@/domains/sync/mirrorShared';
 
 const rp = (n: number) => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
 const fmt = (d?: string) => { const t = noteTime(d); return Number.isFinite(t) ? new Date(t).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '-'; };
@@ -27,8 +28,9 @@ export function OwnerSummaryPanel({ businessId, businessName, onOpenMenu }: { bu
     const on = () => setTick(x => x + 1);
     window.addEventListener(SPK_CHANGED_EVENT, on);
     window.addEventListener('storage', on);
+    window.addEventListener(MIRROR_UPDATED_EVENT, on);
     const iv = setInterval(on, 30000);
-    return () => { window.removeEventListener(SPK_CHANGED_EVENT, on); window.removeEventListener('storage', on); clearInterval(iv); };
+    return () => { window.removeEventListener(SPK_CHANGED_EVENT, on); window.removeEventListener('storage', on); window.removeEventListener(MIRROR_UPDATED_EVENT, on); clearInterval(iv); };
   }, []);
   const data = useMemo(() => {
     const notes = readNotes(businessId);

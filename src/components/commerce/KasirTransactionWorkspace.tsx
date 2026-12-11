@@ -1,5 +1,6 @@
 'use client';
 
+import { MIRROR_UPDATED_EVENT } from '@/domains/sync/mirrorShared';
 import { SpkBoardModal, CrmNotifSelesaiPanel, UangDiterimaModal } from '@/components/work/SpkCrmBoards';
 import { buildSpkRows, setStage, markNotified, spkCounts, type SpkConfig, type SpkProgress } from '@/domains/work/spkFlow';
 import { loadSpkConfig, loadSpkProgress, saveSpkProgress, SPK_CHANGED_EVENT } from '@/domains/work/spkStore';
@@ -1065,7 +1066,8 @@ export function KasirTransactionWorkspace({
   };
 
   // Transactions State with LocalStorage Persistence & Two-Way Cloud Mirror Sync
-  const [recentTransactions, setRecentTransactions] = useState<TransactionRecord[]>(() => {
+  // Baca daftar nota dari penyimpanan (dipakai saat layar dibuka dan saat data cloud baru masuk).
+  function readRecentTransactions(): TransactionRecord[] {
     if (typeof window !== 'undefined') {
       try {
         const directSaved = localStorage.getItem(`pilin_kasir_recent_trx_${businessId}`);
@@ -1092,7 +1094,23 @@ export function KasirTransactionWorkspace({
       ];
     }
     return [];
-  });
+  }
+  const [recentTransactions, setRecentTransactions] = useState<TransactionRecord[]>(readRecentTransactions);
+
+  // Data dari cloud masuk (perangkat lain menyimpan): perbarui layar tanpa memuat ulang halaman.
+  useEffect(() => {
+    if (isDemo) return;
+    const onMirror = (e: Event) => {
+      const cols: string[] = (e as CustomEvent).detail?.collections || [];
+      if (cols.some(c => c === 'pilin_regular_trx' || c === 'pilin_kasir_recent_trx')) setRecentTransactions(readRecentTransactions());
+      if (cols.includes('pilin_kasir_customers')) setCustomerList(loadInitialCustomers(businessId));
+      if (cols.includes('pilin_master_catalog')) setCatalog(ServiceCatalogService.getMasterCatalog(businessId));
+      if (cols.includes('pilin_business_profile')) setBusinessProfile(BusinessProfileService.getProfile(businessId));
+    };
+    window.addEventListener(MIRROR_UPDATED_EVENT, onMirror);
+    return () => window.removeEventListener(MIRROR_UPDATED_EVENT, onMirror);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessId, isDemo]);
 
   const saveRecentTransactions = (list: TransactionRecord[]) => {
     setRecentTransactions(list);
@@ -1916,7 +1934,7 @@ ${itemsLines}
 STATUS PEMBAYARAN:
 ${paymentLines}
 --------------------------------
-${shareLink ? `Lihat foto barang & rincian nota:\n${shareLink}\n(Link berlaku 30 hari)\n--------------------------------\n` : ''}Syarat & Ketentuan:
+${shareLink ? `Lihat rincian nota & proses pengerjaan:\n${shareLink}\n(Link berlaku 30 hari)\n--------------------------------\n` : ''}Syarat & Ketentuan:
 ${profile.terms_and_conditions}
 
 --------------------------------
@@ -1925,9 +1943,9 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
   // Link nota (foto + rincian) hanya dibuat untuk nota yang punya foto barang. Gagal = WA tetap terkirim tanpa link.
   const buildNotaShareLink = async (trx: TransactionRecord): Promise<{ link: string | null; note?: string }> => {
-    if (isDemo || !trx.itemPhotoUrl || !isEligibleForNotaLink(trx)) return { link: null };
-    const jpeg = await toShareJpegDataUrl(trx.itemPhotoUrl);
-    if (!jpeg) return { link: null, note: 'Foto tidak bisa disiapkan, nota dikirim tanpa link.' };
+    if (isDemo || !isEligibleForNotaLink(trx)) return { link: null };
+    // Link dibuat untuk semua nota baru (foto tidak wajib) agar konsumen bisa melihat rincian & proses SPK.
+    const jpeg = trx.itemPhotoUrl ? await toShareJpegDataUrl(trx.itemPhotoUrl) : null;
     try {
       const res = await createNotaShareAction(trx as any, jpeg);
       if (res.ok) return { link: res.url };
@@ -1939,7 +1957,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
   const handleSendDirectWaReceipt = async (trx: TransactionRecord) => {
     const profile = businessProfile || BusinessProfileService.getProfile(businessId);
-    if (!isDemo && trx.itemPhotoUrl) {
+    if (!isDemo && isEligibleForNotaLink(trx)) {
       setFeedback({ type: 'success', text: 'Menyiapkan link nota…' });
     }
     const { link, note } = await buildNotaShareLink(trx);

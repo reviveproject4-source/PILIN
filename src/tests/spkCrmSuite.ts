@@ -1,6 +1,7 @@
 /** Tes SPK, CRM notif selesai, dan laporan uang. Jalankan: npx --yes tsx src/tests/spkCrmSuite.ts */
 import { normalizeStages, normalizeConfig, renderTemplate, buildSpkRows, setStage, markNotified, spkCounts, DEFAULT_WA_TEMPLATE, FINAL_STAGE } from '../domains/work/spkFlow';
 import { moneyEntries, summarize } from '../domains/commerce/moneyReport';
+import { publicSpkStatus } from '../domains/work/spkPublic';
 let pass = 0, fail = 0;
 function t(n: string, f: () => void) { try { f(); pass++; console.log('PASS ', n); } catch (e: any) { fail++; console.log('FAIL ', n, '->', e?.message || e); } }
 function eq(a: unknown, b: unknown, m = '') { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)} got ${JSON.stringify(a)}`); }
@@ -77,5 +78,13 @@ t('Uang: lunas langsung, DP, pelunasan, top-up; deposit & batal tidak dihitung',
 t('Uang: rentang tanggal memisahkan hari', () => {
   const e = moneyEntries([note('A', { payment_type: 'LUNAS', total: 10000, date: '2026-12-10T03:00:00Z' }), note('B', { payment_type: 'LUNAS', total: 20000 })], []);
   eq(summarize(e, new Date('2026-12-11T00:00:00Z'), new Date('2026-12-12T00:00:00Z')).total, 20000);
+});
+t('Halaman konsumen: tahap SPK nota ini saja, aman bila data kosong/rusak', () => {
+  const cfg = { stages: ['Diterima', 'Cuci', 'Setrika', 'Selesai'], wa_template: 'x', open_hours: 'rahasia?' };
+  const prog = [{ id: 'A', stage_index: 2, updated_at: '2026-12-11T10:00:00Z', updated_by: 'Kasir Budi' }, { id: 'B', stage_index: 3 }];
+  const s = publicSpkStatus(cfg, prog, 'A');
+  eq(s, { stages: ['Diterima', 'Cuci', 'Setrika', 'Selesai'], index: 2, updatedAt: '2026-12-11T10:00:00Z' });
+  if (JSON.stringify(s).includes('Budi')) throw new Error('nama kasir bocor');
+  eq(publicSpkStatus(null, null, 'Z').index, 0); eq(publicSpkStatus(cfg, [{ id: 'A', stage_index: 99 }], 'A').index, 3);
 });
 console.log(`\n${pass} lulus, ${fail} gagal`); process.exit(fail ? 1 : 0);

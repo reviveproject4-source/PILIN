@@ -22,6 +22,9 @@ export const MIRROR_COLLECTIONS = [
 
 export type MirrorCollection = (typeof MIRROR_COLLECTIONS)[number];
 
+/** Diumumkan DataMirror setelah data dari cloud masuk ke perangkat (tanpa memuat ulang halaman). detail.collections = koleksi yang berubah. */
+export const MIRROR_UPDATED_EVENT = 'pilin:mirror-updated';
+
 /** Batas ukuran satu koleksi (byte). Batas body Vercel 4,5 MB. */
 export const MAX_MIRROR_BYTES = 3_500_000;
 

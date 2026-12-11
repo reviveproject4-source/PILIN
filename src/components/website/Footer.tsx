@@ -26,7 +26,7 @@ export default function Footer() {
             </p>
 
             <a
-              href="https://bit.ly/konsultasipilin"
+              href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center bg-[#F26522] hover:bg-[#d95516] text-white text-base font-bold px-8 py-3.5 rounded-xl shadow-lg shadow-[#F26522]/30 transition-all hover:scale-[1.02]"
@@ -84,12 +84,12 @@ export default function Footer() {
                 <div>
                   <div className="font-semibold text-white">Konsultasi Bisnis</div>
                   <a
-                    href="https://bit.ly/konsultasipilin"
+                    href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="hover:underline text-slate-300"
                   >
-                    bit.ly/konsultasipilin
+                    0895 3974 63215
                   </a>
                 </div>
               </div>

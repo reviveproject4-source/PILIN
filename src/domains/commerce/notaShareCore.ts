@@ -43,13 +43,17 @@ export async function createOrUpdateShare(
   const now = input.now ?? new Date();
   if (!input.nota || typeof input.nota.id !== 'string' || !input.nota.id.trim()) return { ok: false, reason: 'BAD_NOTA' };
   if (!isEligibleForNotaLink(input.nota)) return { ok: false, reason: 'NOT_ELIGIBLE' };
+  // Foto tidak wajib: link tetap dibuat agar konsumen bisa melihat rincian & proses SPK.
+  // Foto yang rusak/terlalu besar diabaikan (link dibuat tanpa foto), bukan menggagalkan link.
   const photo = parsePhotoDataUrl(input.photoDataUrl);
-  if (!photo.ok) return { ok: false, reason: photo.reason as any };
 
   const existing = await store.getByNota(input.businessId, input.nota.id);
   const token = existing?.token ?? generateShareToken();
-  const photoPath = `${input.businessId}/${token}.jpg`;
-  await store.uploadPhoto(photoPath, photo.bytes);
+  let photoPath: string | null = existing?.photo_path ?? null;
+  if (photo.ok) {
+    photoPath = `${input.businessId}/${token}.jpg`;
+    await store.uploadPhoto(photoPath, photo.bytes);
+  }
   await store.upsert({
     token,
     business_id: input.businessId,
@@ -83,7 +87,7 @@ export async function refreshShareState(
 }
 
 export type ReadShareResult =
-  | { status: 'OK'; snapshot: NotaShareSnapshot; photoUrl: string | null; expiresAt: string }
+  | { status: 'OK'; snapshot: NotaShareSnapshot; photoUrl: string | null; expiresAt: string; businessId: string; notaId: string }
   | { status: 'EXPIRED' }
   | { status: 'NOT_FOUND' };
 
@@ -94,7 +98,7 @@ export async function readShare(store: NotaShareStore, token: unknown, now: Date
   if (!row) return { status: 'NOT_FOUND' };
   if (isExpired(row.expires_at, now)) return { status: 'EXPIRED' };
   const photoUrl = row.photo_path ? await store.signedPhotoUrl(row.photo_path, 3600) : null;
-  return { status: 'OK', snapshot: row.snapshot, photoUrl, expiresAt: row.expires_at };
+  return { status: 'OK', snapshot: row.snapshot, photoUrl, expiresAt: row.expires_at, businessId: row.business_id, notaId: row.nota_id };
 }
 
 

@@ -67,7 +67,7 @@ export default function FreeFeaturePage() {
               </p>
 
               <a
-                href="https://bit.ly/konsultasipilin"
+                href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center justify-center bg-[#F26522] hover:bg-[#d95516] text-white font-bold text-sm px-8 py-3.5 rounded-xl shadow-lg transition-all"

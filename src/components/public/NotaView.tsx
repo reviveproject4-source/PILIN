@@ -1,5 +1,6 @@
 import React from 'react';
 import type { NotaShareSnapshot } from '@/domains/commerce/notaShare';
+import type { PublicSpkStatus } from '@/domains/work/spkPublic';
 
 const rp = (n: number) => 'Rp ' + n.toLocaleString('id-ID');
 
@@ -19,7 +20,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 }
 
 
-export function NotaView({ s, photoUrl, expiresAt }: { s: NotaShareSnapshot; photoUrl: string | null; expiresAt: string }) {
+export function NotaView({ s, photoUrl, expiresAt, spk }: { s: NotaShareSnapshot; photoUrl: string | null; expiresAt: string; spk?: PublicSpkStatus | null }) {
   const label = STATE_LABEL[s.state] || STATE_LABEL.LUNAS;
   return (
     <Shell>
@@ -30,6 +31,30 @@ export function NotaView({ s, photoUrl, expiresAt }: { s: NotaShareSnapshot; pho
           <div className="text-lg font-bold">{s.business_name}</div>
         </div>
 
+        {spk && spk.stages.length > 0 && (
+          <div className="px-5 pt-4">
+            <div className="rounded-xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-bold text-slate-800">Proses pengerjaan</div>
+                <div className={`text-xs font-bold ${spk.index >= spk.stages.length - 1 ? 'text-emerald-600' : 'text-orange-600'}`}>{spk.stages[spk.index]}</div>
+              </div>
+              <ol className="mt-3 space-y-2">
+                {spk.stages.map((st, i) => {
+                  const done = i < spk.index || spk.index === spk.stages.length - 1;
+                  const now = i === spk.index;
+                  return (
+                    <li key={st + i} className="flex items-center gap-3 text-sm">
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${done || now ? (now && i < spk.stages.length - 1 ? 'bg-orange-500 text-white' : 'bg-emerald-600 text-white') : 'bg-slate-200 text-slate-500'}`}>{done && !(now && i < spk.stages.length - 1) ? '✓' : i + 1}</span>
+                      <span className={now ? 'font-bold text-slate-900' : done ? 'text-slate-700' : 'text-slate-400'}>{st}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+              {spk.updatedAt && <div className="mt-3 text-[11px] text-slate-400">Diperbarui {new Date(spk.updatedAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} WIB</div>}
+            </div>
+          </div>
+        )}
+
         {photoUrl && (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={photoUrl} alt="Foto barang" className="w-full max-h-96 object-contain bg-slate-50" />
@@ -39,8 +64,8 @@ export function NotaView({ s, photoUrl, expiresAt }: { s: NotaShareSnapshot; pho
           <div className="flex items-start justify-between gap-3">
             <div>
               <div className="text-xs text-slate-500">No. Nota</div>
-              <div className="font-mono text-sm font-bold text-slate-800">{s.nota_id}</div>
-              {s.date && <div className="mt-1 text-xs text-slate-500">{s.date}</div>}
+              <div className="font-mono text-sm font-bold text-slate-800 whitespace-nowrap">{s.nota_id}</div>
+              {s.date && <div className="mt-1 text-xs text-slate-500">{new Date(s.date.length === 10 ? s.date + "T12:00:00" : s.date).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}</div>}
               {s.customer_first_name && <div className="mt-1 text-sm text-slate-700">Untuk: {s.customer_first_name}</div>}
             </div>
             <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${label.cls}`}>{label.text}</span>

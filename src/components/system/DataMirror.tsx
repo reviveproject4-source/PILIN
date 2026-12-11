@@ -18,6 +18,7 @@ import {
   isEmptyPayloadJson,
   localKeyFor,
   mergeCloudFirst,
+  MIRROR_UPDATED_EVENT,
 } from '@/domains/sync/mirrorShared';
 
 type Status = 'IDLE' | 'SYNCING' | 'SYNCED' | 'CONFLICT' | 'ERROR';
@@ -104,7 +105,7 @@ export default function DataMirror() {
         busy.current[collection] = false;
         const deviceChanged = await resolveWithCloud(collection);
         setStatus('SYNCED');
-        if (deviceChanged && bizRef.current) reloadOnce(bizRef.current);
+        if (deviceChanged) announceUpdate([collection]);
         return;
       } else {
         setNote(`${LABEL[collection] || collection}: gagal disimpan ke cloud (${res.reason}). Data tetap aman di perangkat ini.`);
@@ -152,13 +153,11 @@ export default function DataMirror() {
     return deviceChanged;
   }
 
-  function reloadOnce(biz: string) {
-    const flag = `pilin_mirror_reload__${biz}`;
-    const last = Number(window.sessionStorage.getItem(flag) || '0');
-    if (Date.now() - last > 60000) {
-      window.sessionStorage.setItem(flag, String(Date.now()));
-      window.location.reload();
-    }
+  /** Beri tahu layar bahwa data dari cloud sudah masuk, agar tampil tanpa memuat ulang halaman. */
+  function announceUpdate(collections: string[]) {
+    if (collections.length === 0) return;
+    window.dispatchEvent(new CustomEvent(MIRROR_UPDATED_EVENT, { detail: { collections } }));
+    if (collections.some(c => c.startsWith('pilin_spk_'))) window.dispatchEvent(new Event('pilin:spk-changed'));
   }
 
   function schedule(collection: string) {
@@ -201,7 +200,7 @@ export default function DataMirror() {
     const server = new Map(res.items.map(i => [i.collection, i]));
     const nextConflicts: Record<string, ConflictInfo> = {};
     const toResolve: { collection: string; payloadJson: string; rev: number }[] = [];
-    let hydrated = false;
+    const changed: string[] = [];
 
     for (const c of MIRROR_COLLECTIONS) {
       const key = localKeyFor(c, biz);
@@ -215,7 +214,7 @@ export default function DataMirror() {
           rawSet(key, srv.payloadJson);
           rawSet(revKey(c, biz), String(srv.rev));
           window.localStorage.removeItem(dirtyKey(c, biz));
-          hydrated = true;
+          changed.push(c);
         } else if (localRevRaw === null || Number(localRevRaw) !== srv.rev) {
           // Dua-duanya berisi dan tidak sejalan: cloud jadi patokan, data baru di perangkat digabungkan.
           toResolve.push(srv);
@@ -232,18 +231,11 @@ export default function DataMirror() {
     updateConflicts(nextConflicts);
 
     for (const row of toResolve) {
-      if (await resolveWithCloud(row.collection, row)) hydrated = true;
+      if (await resolveWithCloud(row.collection, row)) changed.push(row.collection);
     }
 
-    if (hydrated) {
-      const flag = `pilin_mirror_reload__${biz}`;
-      const last = Number(window.sessionStorage.getItem(flag) || '0');
-      if (Date.now() - last > 60000) {
-        window.sessionStorage.setItem(flag, String(Date.now()));
-        window.location.reload();
-        return true;
-      }
-    }
+    // Data cloud yang masuk ditampilkan langsung (tanpa memuat ulang halaman).
+    announceUpdate(changed);
 
     setStatus(Object.keys(nextConflicts).length > 0 ? 'CONFLICT' : 'SYNCED');
     flushDirty();

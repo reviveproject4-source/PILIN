@@ -112,11 +112,19 @@ const nota = {
     x = await readShare(st, r.token, now); eq(x.snapshot.state, 'DIBATALKAN');
     eq((await refreshShareState(st, { businessId: BENGKEL, businessName: 'B', nota })).updated, false, 'usaha lain tidak bisa mengubah');
   });
-  await t('Tanpa foto / foto rusak: link tidak dibuat', async () => {
+  await t('Tanpa foto / foto rusak: link TETAP dibuat (tanpa foto) agar konsumen bisa lihat proses', async () => {
     const st = new MemStore();
-    eq((await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: undefined, now })).ok, false);
-    eq((await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: 'data:image/png;base64,AAAA', now })).ok, false);
-    eq(st.rows.size, 0);
+    const a = await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: undefined, now });
+    const b = await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota: { ...nota, id: 'N2' }, photoDataUrl: 'data:image/png;base64,AAAA', now });
+    if (!a.ok || !b.ok) throw new Error('link tidak dibuat');
+    eq(st.rows.size, 2); eq(st.files.size, 0);
+    const r: any = await readShare(st, a.token, now); eq(r.status, 'OK'); eq(r.photoUrl, null); eq(r.notaId, nota.id); eq(r.businessId, TRIO);
+  });
+  await t('Kirim ulang tanpa foto tidak menghapus foto yang sudah ada', async () => {
+    const st = new MemStore();
+    const a = await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: JPEG, now });
+    await createOrUpdateShare(st, { businessId: TRIO, businessName: 'T', nota, photoDataUrl: null, now });
+    if (!a.ok) throw new Error('x'); const r: any = await readShare(st, a.token, now); if (!r.photoUrl) throw new Error('foto hilang');
   });
   await t('Nota lama (sebelum 11 Des atau tanpa tanggal) tidak pernah mendapat link', async () => {
     const st = new MemStore();
