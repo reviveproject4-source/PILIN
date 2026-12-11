@@ -17,6 +17,7 @@ import {
   collectionFromKey,
   isEmptyPayloadJson,
   localKeyFor,
+  mergeCloudFirst,
 } from '@/domains/sync/mirrorShared';
 
 type Status = 'IDLE' | 'SYNCING' | 'SYNCED' | 'CONFLICT' | 'ERROR';
@@ -96,12 +97,13 @@ export default function DataMirror() {
         bizRef.current = null;
         setAuthed(false);
         setStatus('IDLE');
-      } else if (res.reason === 'CONFLICT') {
-        updateConflicts({ ...conflictsRef.current, [collection]: { serverRev: res.serverRev, reason: 'SERVER_NEWER' } });
-        setStatus('CONFLICT');
-      } else if (res.reason === 'EMPTY_OVERWRITE_BLOCKED') {
-        updateConflicts({ ...conflictsRef.current, [collection]: { serverRev: res.serverRev, reason: 'EMPTY_LOCAL' } });
-        setStatus('CONFLICT');
+      } else if (res.reason === 'CONFLICT' || res.reason === 'EMPTY_OVERWRITE_BLOCKED') {
+        // Cloud lebih baru (perangkat lain sudah menyimpan): gabungkan otomatis, cloud sebagai patokan.
+        busy.current[collection] = false;
+        const deviceChanged = await resolveWithCloud(collection);
+        setStatus('SYNCED');
+        if (deviceChanged && bizRef.current) reloadOnce(bizRef.current);
+        return;
       } else {
         setNote(`${LABEL[collection] || collection}: gagal disimpan ke cloud (${res.reason}). Data tetap aman di perangkat ini.`);
         setStatus('ERROR');
@@ -114,6 +116,48 @@ export default function DataMirror() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Tanpa pilihan ke pengguna: cloud jadi patokan. Data baru yang hanya ada di perangkat ini digabungkan,
+   * lalu hasilnya dikirim kembali ke cloud. Mengembalikan true bila isi di perangkat berubah (perlu muat ulang).
+   */
+  async function resolveWithCloud(collection: string, serverRow?: { payloadJson: string; rev: number } | null): Promise<boolean> {
+    const biz = bizRef.current;
+    if (!biz) return false;
+    let row = serverRow;
+    if (!row) {
+      try {
+        const res = await mirrorPullAction();
+        row = res.items.find(i => i.collection === collection) ?? null;
+      } catch { return false; }
+    }
+    if (!row) return false;
+    const key = localKeyFor(collection, biz);
+    const local = window.localStorage.getItem(key);
+    const { json, changed } = mergeCloudFirst(row.payloadJson, local);
+    const deviceChanged = canonicalJson(local) !== canonicalJson(json);
+    if (deviceChanged) rawSet(key, json);
+    rawSet(revKey(collection, biz), String(row.rev));
+    const rest = { ...conflictsRef.current };
+    delete rest[collection];
+    updateConflicts(rest);
+    if (changed) {
+      window.localStorage.setItem(dirtyKey(collection, biz), '1');
+      void pushNow(collection);
+    } else {
+      window.localStorage.removeItem(dirtyKey(collection, biz));
+    }
+    return deviceChanged;
+  }
+
+  function reloadOnce(biz: string) {
+    const flag = `pilin_mirror_reload__${biz}`;
+    const last = Number(window.sessionStorage.getItem(flag) || '0');
+    if (Date.now() - last > 60000) {
+      window.sessionStorage.setItem(flag, String(Date.now()));
+      window.location.reload();
+    }
+  }
 
   function schedule(collection: string) {
     if (timers.current[collection]) clearTimeout(timers.current[collection]);
@@ -154,6 +198,7 @@ export default function DataMirror() {
 
     const server = new Map(res.items.map(i => [i.collection, i]));
     const nextConflicts: Record<string, ConflictInfo> = {};
+    const toResolve: { collection: string; payloadJson: string; rev: number }[] = [];
     let hydrated = false;
 
     for (const c of MIRROR_COLLECTIONS) {
@@ -170,8 +215,8 @@ export default function DataMirror() {
           window.localStorage.removeItem(dirtyKey(c, biz));
           hydrated = true;
         } else if (localRevRaw === null || Number(localRevRaw) !== srv.rev) {
-          // Dua-duanya berisi dan tidak sejalan: biarkan pemilik memilih (tidak menimpa diam-diam).
-          nextConflicts[c] = { serverRev: srv.rev, reason: 'SERVER_NEWER' };
+          // Dua-duanya berisi dan tidak sejalan: cloud jadi patokan, data baru di perangkat digabungkan.
+          toResolve.push(srv);
         } else if (canonicalJson(local) !== canonicalJson(srv.payloadJson)) {
           // Revisi sama tetapi isi perangkat berbeda (ada perubahan yang belum sempat tersimpan).
           window.localStorage.setItem(dirtyKey(c, biz), '1');
@@ -183,6 +228,10 @@ export default function DataMirror() {
     }
 
     updateConflicts(nextConflicts);
+
+    for (const row of toResolve) {
+      if (await resolveWithCloud(row.collection, row)) hydrated = true;
+    }
 
     if (hydrated) {
       const flag = `pilin_mirror_reload__${biz}`;
@@ -274,26 +323,6 @@ export default function DataMirror() {
     };
   }, [init, flushDirty]);
 
-  const useServer = async (collection: string) => {
-    const biz = bizRef.current;
-    if (!biz) return;
-    const res = await mirrorPullAction();
-    const row = res.items.find(i => i.collection === collection);
-    if (!row) return;
-    rawSet(localKeyFor(collection, biz), row.payloadJson);
-    rawSet(revKey(collection, biz), String(row.rev));
-    window.localStorage.removeItem(dirtyKey(collection, biz));
-    window.location.reload();
-  };
-
-  const useDevice = async (collection: string) => {
-    const biz = bizRef.current;
-    if (!biz) return;
-    const info = conflictsRef.current[collection];
-    if (info?.serverRev !== undefined) rawSet(revKey(collection, biz), String(info.serverRev));
-    await pushNow(collection, true);
-  };
-
   useEffect(() => {
     if (status === 'SYNCING') {
       setShowPill(true);
@@ -309,14 +338,13 @@ export default function DataMirror() {
 
   if (!authed) return null;
 
-  const conflictKeys = Object.keys(conflicts);
   const pill =
     status === 'SYNCING'
       ? { text: '☁ Menyimpan…', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
       : status === 'ERROR'
         ? { text: '☁ Belum tersimpan ke cloud', cls: 'bg-amber-50 text-amber-700 border-amber-200' }
         : status === 'CONFLICT'
-          ? { text: '☁ Perlu keputusan Anda', cls: 'bg-red-50 text-red-700 border-red-200' }
+          ? { text: '☁ Menyamakan dengan cloud…', cls: 'bg-slate-100 text-slate-600 border-slate-200' }
           : { text: '☁ Tersimpan di cloud', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
 
   return (
@@ -329,43 +357,6 @@ export default function DataMirror() {
           } ${pill.cls}`}
         >
           {pill.text}
-        </div>
-      )}
-
-      {conflictKeys.length > 0 && (
-        <div className="fixed inset-x-3 bottom-20 z-[70] max-w-xl rounded-xl border border-red-200 bg-white p-4 shadow-lg">
-          <p className="text-sm font-semibold text-slate-800">Data di cloud berbeda dengan data di perangkat ini</p>
-          <p className="mt-1 text-xs text-slate-600">
-            Pilih data mana yang dipakai. Tidak ada yang ditimpa sebelum Anda memilih. Versi lama di cloud tetap tersimpan di riwayat.
-          </p>
-          <ul className="mt-3 space-y-2">
-            {conflictKeys.map(c => (
-              <li key={c} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
-                <span className="text-xs font-medium text-slate-700">
-                  {LABEL[c] || c}
-                  {conflicts[c].reason === 'EMPTY_LOCAL' ? ' (di perangkat ini kosong)' : ''}
-                </span>
-                <span className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void useServer(c)}
-                    className="rounded-md bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-white"
-                  >
-                    Pakai data cloud
-                  </button>
-                  {conflicts[c].reason !== 'EMPTY_LOCAL' && (
-                    <button
-                      type="button"
-                      onClick={() => void useDevice(c)}
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
-                    >
-                      Pakai data perangkat ini
-                    </button>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
         </div>
       )}
     </div>

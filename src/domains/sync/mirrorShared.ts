@@ -86,3 +86,65 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function isUuid(v: unknown): v is string {
   return typeof v === 'string' && UUID_RE.test(v.trim());
 }
+
+const ID_FIELDS = ['id', 'nota_id', 'phone', 'code'] as const;
+const TIME_FIELDS = ['updated_at', 'updatedAt', 'last_updated', 'lastUpdated', 'settled_at', 'cancelled_at', 'picked_up_at', 'completed_at'] as const;
+
+function itemKey(item: unknown): string {
+  if (item && typeof item === 'object' && !Array.isArray(item)) {
+    for (const f of ID_FIELDS) {
+      const v = (item as any)[f];
+      if (typeof v === 'string' && v.trim()) return `${f}:${v.trim()}`;
+      if (typeof v === 'number') return `${f}:${v}`;
+    }
+  }
+  return `raw:${canonicalJson(JSON.stringify(item))}`;
+}
+
+function itemTime(item: unknown): number {
+  if (!item || typeof item !== 'object') return 0;
+  // Waktu perubahan terakhir = jam paling akhir di antara penanda waktu (ubah, lunas, batal, ambil).
+  let max = 0;
+  for (const f of TIME_FIELDS) {
+    const t = Date.parse((item as any)[f]);
+    if (Number.isFinite(t) && t > max) max = t;
+  }
+  return max;
+}
+
+/**
+ * Gabungkan data perangkat ke data cloud, dengan CLOUD sebagai patokan (tanpa bertanya ke pengguna).
+ * - Daftar (nota, pelanggan, katalog, dst): semua isi cloud dipakai; item yang HANYA ada di perangkat
+ *   (mis. nota baru yang belum sempat terkirim) ditambahkan, jadi tidak ada yang hilang.
+ *   Untuk item yang sama, versi cloud dipakai kecuali versi perangkat jelas lebih baru (jam ubahnya).
+ * - Data tunggal (mis. profil usaha): versi cloud dipakai.
+ * Mengembalikan JSON hasil dan apakah hasil berbeda dari cloud (perlu dikirim balik ke cloud).
+ */
+export function mergeCloudFirst(serverJson: string, localJson: string | null | undefined): { json: string; changed: boolean } {
+  let server: unknown;
+  let local: unknown;
+  try { server = JSON.parse(serverJson); } catch { return { json: serverJson, changed: false }; }
+  try { local = localJson == null ? null : JSON.parse(localJson); } catch { local = null; }
+  if (!Array.isArray(server) || !Array.isArray(local)) return { json: serverJson, changed: false };
+
+  const localByKey = new Map<string, unknown>();
+  for (const it of local) localByKey.set(itemKey(it), it);
+  const seen = new Set<string>();
+  const merged: unknown[] = [];
+  let changed = false;
+  for (const it of server) {
+    const k = itemKey(it);
+    seen.add(k);
+    const mine = localByKey.get(k);
+    if (mine !== undefined && itemTime(mine) > itemTime(it)) { merged.push(mine); changed = true; }
+    else merged.push(it);
+  }
+  const extra: unknown[] = [];
+  for (const it of local) {
+    const k = itemKey(it);
+    if (!seen.has(k)) { extra.push(it); seen.add(k); }
+  }
+  if (extra.length > 0) changed = true;
+  // Item baru dari perangkat ditaruh di depan (daftar nota terbaru di atas).
+  return { json: JSON.stringify([...extra, ...merged]), changed };
+}
