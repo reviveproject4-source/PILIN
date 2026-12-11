@@ -436,8 +436,8 @@ export class PeopleRepository {
       return true;
     }
 
-    const list = await this.listEmployees(business_id);
-    const positions = await this.listPositions(business_id);
+    // Dua permintaan dijalankan bersamaan (lebih cepat), hasilnya sama.
+    const [list, positions] = await Promise.all([this.listEmployees(business_id), this.listPositions(business_id)]);
 
     return list.some(emp => {
       if (emp.employment_status === ('INACTIVE' as any) || emp.employment_status === ('RESIGNED' as any)) {

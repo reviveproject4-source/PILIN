@@ -869,18 +869,12 @@ export async function restoreSessionAction(): Promise<{
   if (s.subjectType === 'EMPLOYEE') {
     if (!s.subjectId) return { success: false };
     const db = createAdminClient();
-    const { data: emp } = await db
-      .from('employees')
-      .select('is_active, employment_status')
-      .eq('id', s.subjectId)
-      .eq('business_id', s.businessId)
-      .maybeSingle();
+    // Dua pengecekan dijalankan bersamaan (lebih cepat), hasilnya sama.
+    const [{ data: emp }, { data: c }] = await Promise.all([
+      db.from('employees').select('is_active, employment_status').eq('id', s.subjectId).eq('business_id', s.businessId).maybeSingle(),
+      db.from('employee_credentials').select('password_hash, must_change_password').eq('employee_id', s.subjectId).maybeSingle(),
+    ]);
     employee = emp ?? null;
-    const { data: c } = await db
-      .from('employee_credentials')
-      .select('password_hash, must_change_password')
-      .eq('employee_id', s.subjectId)
-      .maybeSingle();
     cred = c ?? null;
   }
   if (!canRestoreSession({ role: s.role, subjectType: s.subjectType, employee, cred })) {

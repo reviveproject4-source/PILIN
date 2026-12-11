@@ -2,10 +2,18 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { OwnerDashboard } from '@/components/management/OwnerDashboard';
-import { ManagementControlDashboard } from '@/components/management/ManagementControlDashboard';
-import { KasirTransactionWorkspace } from '@/components/commerce/KasirTransactionWorkspace';
-import { TeamProduksiWorkspace } from '@/components/production/TeamProduksiWorkspace';
+import dynamic from 'next/dynamic';
+
+// Layar per peran dimuat hanya saat dibutuhkan (kasir tidak ikut mengunduh layar owner, dan sebaliknya).
+const ScreenLoading = () => (
+  <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center" aria-busy="true">
+    <div className="w-9 h-9 border-4 border-[#F26522] border-t-transparent rounded-full animate-spin" />
+  </div>
+);
+const OwnerDashboard = dynamic(() => import('@/components/management/OwnerDashboard').then(m => m.OwnerDashboard), { loading: ScreenLoading });
+const ManagementControlDashboard = dynamic(() => import('@/components/management/ManagementControlDashboard').then(m => m.ManagementControlDashboard), { loading: ScreenLoading });
+const KasirTransactionWorkspace = dynamic(() => import('@/components/commerce/KasirTransactionWorkspace').then(m => m.KasirTransactionWorkspace), { loading: ScreenLoading });
+const TeamProduksiWorkspace = dynamic(() => import('@/components/production/TeamProduksiWorkspace').then(m => m.TeamProduksiWorkspace), { loading: ScreenLoading });
 import { DashboardTopBar, DashboardRole } from '@/components/layout/DashboardTopBar';
 import { LoginGate } from '@/components/auth/LoginGate';
 import { AccessBlockedScreen } from '@/components/auth/AccessBlockedScreen';
@@ -25,6 +33,10 @@ function MainErpAppContent() {
   const [isAuthorized, setIsAuthorized] = useState<boolean | null>(null);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(demoParam);
   const [restoring, setRestoring] = useState<boolean>(!demoParam && !roleParam);
+  // true bila login dipulihkan dari sesi server yang SUDAH memeriksa pegawai aktif (tak perlu cek ulang).
+  const [restoredVerified, setRestoredVerified] = useState(false);
+  const [sessionBizId, setSessionBizId] = useState<string | null>(null);
+  const [sessionBizFailed, setSessionBizFailed] = useState(false);
 
   // Tetap masuk: selama belum menekan Keluar, buka aplikasi langsung masuk ke Beranda tanpa login ulang.
   useEffect(() => {
@@ -33,6 +45,8 @@ function MainErpAppContent() {
     restoreSessionAction()
       .then((res) => {
         if (!alive || !res.success || !res.role) return;
+        if (res.businessId) setSessionBizId(res.businessId);
+        setRestoredVerified(true);
         setActiveRole(res.role as DashboardRole);
         setActiveUserName(res.displayName || '');
         setIsDemoMode(false);
@@ -44,10 +58,9 @@ function MainErpAppContent() {
   }, []);
 
   // Usaha yang aktif diambil dari SESI server, tidak pernah dari tebakan di perangkat atau ID usaha lain.
-  const [sessionBizId, setSessionBizId] = useState<string | null>(null);
-  const [sessionBizFailed, setSessionBizFailed] = useState(false);
   useEffect(() => {
     if (isDemoMode || !isAuthenticated) { setSessionBizId(null); setSessionBizFailed(false); return; }
+    if (sessionBizId) return; // sudah diketahui dari pemulihan sesi: tidak perlu bertanya ke server lagi
     let alive = true;
     getSessionBusinessIdAction()
       .then(id => { if (!alive) return; if (id) setSessionBizId(id); else setSessionBizFailed(true); })
@@ -79,7 +92,7 @@ function MainErpAppContent() {
   useEffect(() => {
     let isMounted = true;
     if (isAuthenticated && activeRole) {
-      if (activeRole === 'OWNER' || isDemoMode) {
+      if (activeRole === 'OWNER' || isDemoMode || restoredVerified) {
         setIsAuthorized(true);
       } else if (!targetBusinessId) {
         setIsAuthorized(null);
@@ -92,9 +105,10 @@ function MainErpAppContent() {
       setIsAuthorized(null);
     }
     return () => { isMounted = false; };
-  }, [isAuthenticated, activeRole, isDemoMode, targetBusinessId]);
+  }, [isAuthenticated, activeRole, isDemoMode, targetBusinessId, restoredVerified]);
 
   const handleLoginSuccess = (role: DashboardRole, name: string, isDemo: boolean = false) => {
+    setRestoredVerified(false);
     setActiveRole(role);
     setActiveUserName(name);
     setIsDemoMode(isDemo);
@@ -118,6 +132,7 @@ function MainErpAppContent() {
   };
 
   const handleLogout = () => {
+    setRestoredVerified(false);
     // Cabut sesi di server (tidak menghapus data di perangkat maupun di cloud).
     void logoutAction()
       .catch(() => undefined)
