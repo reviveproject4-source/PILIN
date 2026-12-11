@@ -35,6 +35,8 @@ const LABEL: Record<string, string> = {
   pilin_business_profile: 'Profil usaha',
   pilin_employees: 'Data pegawai',
   pilin_expenses: 'Pengeluaran',
+  pilin_spk_config: 'Pengaturan SPK',
+  pilin_spk_progress: 'Tahap SPK',
 };
 
 const revKey = (c: string, b: string) => `pilin_mirror_rev__${c}__${b}`;

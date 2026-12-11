@@ -16,6 +16,8 @@ export const MIRROR_COLLECTIONS = [
   'pilin_business_profile',
   'pilin_employees', // memuat gaji/insentif yang belum punya kolom di database
   'pilin_expenses',
+  'pilin_spk_config', // tahap SPK & template WA notif selesai (diisi owner)
+  'pilin_spk_progress', // tahap pengerjaan & tanda sudah dikabari per nota (terpisah dari nota)
 ] as const;
 
 export type MirrorCollection = (typeof MIRROR_COLLECTIONS)[number];

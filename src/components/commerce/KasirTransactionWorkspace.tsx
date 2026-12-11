@@ -1,9 +1,13 @@
 'use client';
 
-import React, { useState, useRef, useMemo } from 'react';
+import { SpkBoardModal, CrmNotifSelesaiPanel, UangDiterimaModal } from '@/components/work/SpkCrmBoards';
+import { buildSpkRows, setStage, markNotified, spkCounts, type SpkConfig, type SpkProgress } from '@/domains/work/spkFlow';
+import { loadSpkConfig, loadSpkProgress, saveSpkProgress, SPK_CHANGED_EVENT } from '@/domains/work/spkStore';
+import { moneyEntries } from '@/domains/commerce/moneyReport';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   ShoppingCart, DollarSign, CreditCard, Clock, CheckCircle2, 
-  AlertCircle, AlertTriangle, Send, FileText, UserCheck, Users, MessageSquare, 
+  AlertCircle, AlertTriangle, Send, Banknote, FileText, UserCheck, Users, MessageSquare, 
   Sparkles, Camera, Image as ImageIcon, Search, Phone, Printer, X, Filter,
   Home, Settings, Edit3, Bookmark, LogOut, HelpCircle, Info, User, Save, PhoneCall, ChevronRight, ChevronDown, Sun, Moon,
   PlusCircle, Wrench, BarChart3, UserPlus, ArrowRight, Trash2, Plus, MapPin, Edit2, FileSpreadsheet, RotateCcw,
@@ -217,7 +221,7 @@ export function KasirTransactionWorkspace({
   const [useDeposit, setUseDeposit] = useState<boolean>(true);
 
   // CRM Promo Sub-Tab State
-  const [promoCrmSubTab, setPromoCrmSubTab] = useState<'PROMO_GENERAL' | 'VOUCHER' | 'OVERDUE_WA'>('PROMO_GENERAL');
+  const [promoCrmSubTab, setPromoCrmSubTab] = useState<'NOTIF_SELESAI' | 'PROMO_GENERAL' | 'VOUCHER' | 'OVERDUE_WA'>('NOTIF_SELESAI');
   const [promoGeneralCustomerTarget, setPromoGeneralCustomerTarget] = useState<string>('');
 
   // Top-Up Deposit Modal State (Transaksi Terpisah dari Nota Reguler)
@@ -961,6 +965,30 @@ export function KasirTransactionWorkspace({
   // SPK Orders State
   const [spkOrders] = useState<WorkOrderQueueItem[]>(() => WorkQueueService.getOrders(branchId, isDemo));
 
+  // SPK & CRM notif selesai (data terpisah dari nota; ikut tersimpan ke cloud)
+  const [spkConfig, setSpkConfig] = useState<SpkConfig>(() => loadSpkConfig(isDemo ? 'demo-tenant' : businessId));
+  const [spkProgress, setSpkProgress] = useState<SpkProgress[]>(() => loadSpkProgress(isDemo ? 'demo-tenant' : businessId));
+  const [showUangModal, setShowUangModal] = useState(false);
+  useEffect(() => {
+    const biz = isDemo ? 'demo-tenant' : businessId;
+    const reload = () => { setSpkConfig(loadSpkConfig(biz)); setSpkProgress(loadSpkProgress(biz)); };
+    reload();
+    window.addEventListener(SPK_CHANGED_EVENT, reload);
+    window.addEventListener('storage', reload);
+    return () => { window.removeEventListener(SPK_CHANGED_EVENT, reload); window.removeEventListener('storage', reload); };
+  }, [businessId, isDemo]);
+  const handleSetSpkStage = (notaId: string, idx: number) => {
+    const biz = isDemo ? 'demo-tenant' : businessId;
+    const next = setStage(loadSpkProgress(biz), notaId, idx, spkConfig.stages, actorName, new Date().toISOString());
+    saveSpkProgress(biz, next); setSpkProgress(next);
+  };
+  const handleSendSelesaiWa = (trx: { id: string; phone: string }, message: string) => {
+    RetentionDomainService.openDirectWhatsApp(trx.phone, message);
+    const biz = isDemo ? 'demo-tenant' : businessId;
+    const next = markNotified(loadSpkProgress(biz), trx.id, new Date().toISOString());
+    saveSpkProgress(biz, next); setSpkProgress(next);
+  };
+
   // Kumulatif Notifikasi Operasional Nota Kasir
   const dueTodayOrders = useMemo(() => {
     return spkOrders.filter(o => (o.status as any) !== 'CLOSED' && (o.status as any) !== 'DELIVERED');
@@ -1142,6 +1170,10 @@ export function KasirTransactionWorkspace({
   };
 
   const settleTodoCount = useMemo(() => recentTransactions.filter(t => needsAction(t)).length, [recentTransactions]);
+  const spkHome = useMemo(() => spkCounts(buildSpkRows(recentTransactions as any[], spkProgress, spkConfig.stages)), [recentTransactions, spkProgress, spkConfig.stages]);
+  const uangEntries = useMemo(() => showUangModal
+    ? moneyEntries(recentTransactions as any[], TransactionManagementService.getDepositTopups(isDemo ? 'demo-tenant' : businessId) as any[])
+    : [], [showUangModal, recentTransactions, businessId, isDemo]);
 
   const [requestedApprovals, setRequestedApprovals] = useState(() => {
     if (isDemo) {
@@ -1955,7 +1987,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
               className="p-3.5 sm:p-4 bg-amber-600 hover:bg-amber-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center"
             >
               <Wrench className="w-5 h-5 shrink-0" />
-              <span>SPK ({spkOrders.length})</span>
+              <span>SPK ({spkHome.inProcess})</span>
             </button>
             <button
               type="button"
@@ -1975,6 +2007,14 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
             >
               <FileText className="w-5 h-5 shrink-0" />
               <span>Rekap Transaksi ({recentTransactions.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowUangModal(true)}
+              className="p-3.5 sm:p-4 bg-teal-600 hover:bg-teal-500 text-white rounded-2xl font-bold text-xs sm:text-sm shadow-sm flex flex-col sm:flex-row items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 text-center col-span-2 sm:col-span-1"
+            >
+              <Banknote className="w-5 h-5 shrink-0" />
+              <span>Uang Diterima</span>
             </button>
           </div>
 
@@ -1998,7 +2038,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                       Nota Harus Selesai
                     </div>
                     <div className="text-2xl font-black text-amber-600 dark:text-amber-400">
-                      {dueTodayOrders.length} <span className="text-xs font-normal text-slate-500">Nota</span>
+                      {spkHome.dueToday} <span className="text-xs font-normal text-slate-500">Nota</span>
                     </div>
                   </div>
                 </div>
@@ -2009,14 +2049,14 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
               <div
                 onClick={() => setShowSpkModal(true)}
                 className={`border rounded-2xl p-4 shadow-sm transition-all cursor-pointer flex items-center justify-between group ${
-                  overdueOrders.length > 0
+                  spkHome.late > 0
                     ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-900/60 hover:border-rose-500'
                     : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400'
                 }`}
               >
                 <div className="flex items-center gap-3">
                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-                    overdueOrders.length > 0
+                    spkHome.late > 0
                       ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-400 animate-pulse'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                   }`}>
@@ -2026,8 +2066,8 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                     <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
                       Nota Terlambat
                     </div>
-                    <div className={`text-2xl font-black ${overdueOrders.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
-                      {overdueOrders.length} <span className="text-xs font-normal text-slate-500">Nota</span>
+                    <div className={`text-2xl font-black ${spkHome.late > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-300'}`}>
+                      {spkHome.late} <span className="text-xs font-normal text-slate-500">Nota</span>
                     </div>
                   </div>
                 </div>
@@ -2036,7 +2076,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
               {/* Card 3: Pesanan Siap Diambil */}
               <div
-                onClick={() => setShowPickupModal(true)}
+                onClick={() => { setActiveBottomNav('CRM'); setPromoCrmSubTab('NOTIF_SELESAI'); }}
                 className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/50 hover:border-blue-500 rounded-2xl p-4 shadow-sm transition-all cursor-pointer flex items-center justify-between group"
               >
                 <div className="flex items-center gap-3">
@@ -2048,7 +2088,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                       Siap Diambil
                     </div>
                     <div className="text-2xl font-black text-blue-600 dark:text-blue-400">
-                      {readyPickupOrders.length} <span className="text-xs font-normal text-slate-500">Pesanan</span>
+                      {spkHome.readyPickup} <span className="text-xs font-normal text-slate-500">Pesanan</span>
                     </div>
                   </div>
                 </div>
@@ -2777,6 +2817,19 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
           <div className="flex flex-wrap gap-2 p-1.5 bg-slate-100 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
             <button
               type="button"
+              onClick={() => setPromoCrmSubTab('NOTIF_SELESAI')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                promoCrmSubTab === 'NOTIF_SELESAI'
+                  ? 'bg-emerald-600 text-white shadow-md'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Send className="w-4 h-4" />
+              <span>Notif Selesai ({spkHome.readyPickup})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setPromoCrmSubTab('PROMO_GENERAL')}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                 promoCrmSubTab === 'PROMO_GENERAL'
@@ -2816,6 +2869,16 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
           </div>
 
           {/* SUB-TAB 1: PROMO GENERAL & GAJIAN */}
+          {promoCrmSubTab === 'NOTIF_SELESAI' && (
+            <CrmNotifSelesaiPanel
+              notes={recentTransactions as any[]}
+              config={spkConfig}
+              progress={spkProgress}
+              businessName={(businessProfile as any)?.name || ''}
+              onSendWa={(t: any, m: string) => handleSendSelesaiWa(t, m)}
+            />
+          )}
+
           {promoCrmSubTab === 'PROMO_GENERAL' && (
             <div className="space-y-4">
               <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -5193,56 +5256,19 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
         </div>
       )}
 
-      {/* MODAL: DAFTAR SPK */}
+      {/* MODAL: DAFTAR SPK (semua nota, tahap diatur owner) */}
       {showSpkModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-2xl w-full p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Wrench className="w-5 h-5 text-amber-500" />
-                <span>Daftar SPK &amp; Antrian Pengerjaan ({spkOrders.length})</span>
-              </h3>
-              <button onClick={() => setShowSpkModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="overflow-x-auto max-h-96">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-950 font-bold">
-                    <th className="p-3">No. SPK</th>
-                    <th className="p-3">Nama Pelanggan</th>
-                    <th className="p-3">Layanan</th>
-                    <th className="p-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-800 dark:text-slate-200">
-                  {spkOrders.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="p-6 text-center text-slate-400">
-                        Belum ada antrian SPK pengerjaan.
-                      </td>
-                    </tr>
-                  ) : (
-                    spkOrders.map(o => (
-                      <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="p-3 font-mono font-bold text-blue-600 dark:text-blue-400">{o.order_number || o.id}</td>
-                        <td className="p-3 font-bold text-slate-900 dark:text-white">{o.customer_name || 'Pelanggan Umum'}</td>
-                        <td className="p-3">{o.service_name || '-'}</td>
-                        <td className="p-3">
-                          <span className="px-2 py-0.5 bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-400 border border-amber-300 dark:border-amber-800 rounded font-bold text-[10px] uppercase">
-                            {o.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <SpkBoardModal
+          notes={recentTransactions as any[]}
+          config={spkConfig}
+          progress={spkProgress}
+          onSetStage={handleSetSpkStage}
+          onClose={() => setShowSpkModal(false)}
+        />
       )}
+
+      {/* MODAL: LAPORAN UANG DITERIMA */}
+      {showUangModal && <UangDiterimaModal entries={uangEntries} onClose={() => setShowUangModal(false)} />}
 
       {/* MODAL: PENGAMBILAN BARANG */}
       {showPickupModal && (

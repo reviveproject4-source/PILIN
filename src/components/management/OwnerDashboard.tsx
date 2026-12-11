@@ -1,5 +1,6 @@
 'use client';
 
+import { SpkSettingsPanel } from '@/components/management/SpkSettingsPanel';
 import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, TrendingDown, DollarSign, Users, 
@@ -109,6 +110,7 @@ export function OwnerDashboard({
         {[
           { id: 'EXECUTIVE_OVERVIEW', label: '📊 Overview' },
           { id: 'TRANSAKSI_PEMBATALAN', label: '🧾 Transaksi & Pembatalan' },
+          { id: 'SPK_SETTINGS', label: '🛠️ SPK & Notif Selesai' },
           { id: 'MENU_PROMO', label: '🏷️ Menu Promo & Loyalty' },
           { id: 'SYSTEM_IMPORT', label: '📥 Impor & Ekspor Data' },
           { id: 'MASTER_DATA', label: '🗄️ Master Data' },
@@ -168,6 +170,7 @@ export function OwnerDashboard({
               {[
                 { id: 'EXECUTIVE_OVERVIEW', label: 'Executive Overview', icon: LayoutDashboardIcon },
                 { id: 'TRANSAKSI_PEMBATALAN', label: 'Transaksi & Pembatalan', icon: ReceiptIcon },
+                { id: 'SPK_SETTINGS', label: 'SPK & Notif Selesai', icon: ReceiptIcon },
                 { id: 'MENU_PROMO', label: 'Menu Promo & Loyalty', icon: PromoIcon },
                 { id: 'SYSTEM_IMPORT', label: '📥 Impor & Ekspor Data (Excel)', icon: UploadIcon },
                 { id: 'PERFORMA_CABANG', label: 'Performa Cabang', icon: BuildingIcon },
@@ -851,6 +854,10 @@ export function OwnerDashboard({
 
           {activeSidebarMenu === 'TRANSAKSI_PEMBATALAN' && (
             <TransaksiPembatalanDashboard businessId={businessId} actorUserId={actorUserId} />
+          )}
+
+          {activeSidebarMenu === 'SPK_SETTINGS' && (
+            <SpkSettingsPanel businessId={businessId} />
           )}
 
           {activeSidebarMenu === 'MENU_PROMO' && (
