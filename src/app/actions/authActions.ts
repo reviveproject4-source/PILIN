@@ -903,3 +903,16 @@ export async function logoutAction(): Promise<{ success: boolean }> {
   await destroySession();
   return { success: true };
 }
+
+/** Nama usaha dari SESI server (bukan dari data perangkat), agar HP yang dipakai beberapa usaha tetap benar. */
+export async function getSessionBusinessNameAction(): Promise<string | null> {
+  const s = await getSession();
+  if (!s?.businessId) return null;
+  try {
+    const db = createAdminClient();
+    const { data } = await db.from('tenants').select('name').eq('id', s.businessId).maybeSingle();
+    return (data as any)?.name ?? null;
+  } catch {
+    return null;
+  }
+}

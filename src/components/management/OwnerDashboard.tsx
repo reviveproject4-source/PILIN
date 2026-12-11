@@ -2,6 +2,7 @@
 
 import { SpkSettingsPanel } from '@/components/management/SpkSettingsPanel';
 import { OwnerSummaryPanel } from '@/components/management/OwnerSummaryPanel';
+import { getSessionBusinessNameAction } from '@/app/actions/authActions';
 import React, { useState, useEffect } from 'react';
 import { 
   TrendingUp, TrendingDown, DollarSign, Users, 
@@ -62,6 +63,12 @@ export function OwnerDashboard({
   const [crmLogs, setCrmLogs] = useState<SapaanLogRecord[]>([]);
   const [crmFilter, setCrmFilter] = useState<'ALL' | 'JASA' | 'RETAIL'>('ALL');
   const [employees, setEmployees] = useState<Employee[]>([]);
+  // Nama usaha dari sesi login (bukan dari data HP), supaya HP yang dipakai beberapa usaha tidak tertukar.
+  const [sessionBizName, setSessionBizName] = useState<string | null>(null);
+  useEffect(() => {
+    if (isDemo) return;
+    getSessionBusinessNameAction().then(setSessionBizName).catch(() => setSessionBizName(null));
+  }, [isDemo, businessId]);
 
   useEffect(() => {
     if (!isDemo) {
@@ -249,7 +256,7 @@ export function OwnerDashboard({
                 </div>
                 <div>
                   <div className="font-extrabold text-white text-sm">
-                    Masa Uji Coba (Trial 14 Hari) — {trialInfo.businessName}
+                    Masa Uji Coba (Trial 14 Hari){sessionBizName ? ` — ${sessionBizName}` : ''}
                   </div>
                   <div className="text-[11px] text-slate-300 font-mono mt-0.5">
                     Status: Aktif • Berakhir pada {trialInfo.endDateFormatted} ({trialInfo.daysRemaining} hari tersisa)
@@ -267,7 +274,7 @@ export function OwnerDashboard({
           {/* MENU 1: EXECUTIVE OVERVIEW */}
           {activeSidebarMenu === 'EXECUTIVE_OVERVIEW' && (
             <div className="space-y-6">
-              <OwnerSummaryPanel businessId={businessId} businessName={trialInfo?.businessName} onOpenMenu={(id) => { setActiveSidebarMenu(id); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+              <OwnerSummaryPanel businessId={businessId} businessName={isDemo ? trialInfo?.businessName : (sessionBizName || undefined)} onOpenMenu={(id) => { setActiveSidebarMenu(id); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
 
               {/* PERINGATAN STOK MENIPIS UNTUK OWNER (RETAIL & BAHAN BAKU) */}
               {stockAlerts.length > 0 && (
