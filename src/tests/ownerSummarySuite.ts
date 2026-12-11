@@ -1,5 +1,5 @@
 /** Tes ringkasan owner. Jalankan: npx --yes tsx src/tests/ownerSummarySuite.ts */
-import { ownerSummary, mergeNotes, noteTime } from '../domains/commerce/ownerSummary';
+import { ownerSummary, mergeNotes, noteTime, omzetSeries } from '../domains/commerce/ownerSummary';
 let pass = 0, fail = 0;
 function t(n: string, f: () => void) { try { f(); pass++; console.log('PASS ', n); } catch (e: any) { fail++; console.log('FAIL ', n, '->', e?.message || e); } }
 function eq(a: unknown, b: unknown, m = '') { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} expected ${JSON.stringify(b)} got ${JSON.stringify(a)}`); }
@@ -24,5 +24,13 @@ t('Transaksi terbaru urut tanggal, tanpa nota batal', () => { eq(ownerSummary(no
 t('Gabung daftar: tidak dobel, versi lunas/batal dipakai', () => {
   const m = mergeNotes([{ id: 'X', status: 'COMPLETED' }], [{ id: 'X', status: 'COMPLETED', settled_at: 'z' }, { id: 'Y', status: 'COMPLETED' }]);
   eq(m.length, 2); eq((m.find(x => x.id === 'X') as any).settled_at, 'z');
+});
+t('Grafik harian: 7 hari, hari ini paling kanan, nota batal tidak dihitung', () => {
+  const g = omzetSeries(notes, 'HARIAN', NOW); eq(g.length, 7);
+  eq(g[6].value, 50000); eq(g[5].value, 423000); eq(g[4].value, 34000); eq(g[0].value, 0);
+});
+t('Grafik bulanan: 6 bulan, bulan ini paling kanan', () => {
+  const g = omzetSeries([...notes, { id: 'O', date: '2026-10-05', total: 70000, status: 'COMPLETED' }], 'BULANAN', NOW);
+  eq(g.length, 6); eq(g[5].value, 507000); eq(g[3].value, 70000); eq(g[4].value, 0);
 });
 console.log(`\n${pass} lulus, ${fail} gagal`); process.exit(fail ? 1 : 0);

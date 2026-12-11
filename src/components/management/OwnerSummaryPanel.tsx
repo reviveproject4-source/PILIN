@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Banknote, Users, Tag, Gift, BarChart3, Store, Receipt } from 'lucide-react';
 import { TransactionManagementService } from '@/domains/commerce/transactionManagementService';
-import { ownerSummary, mergeNotes, noteTime, type Periode } from '@/domains/commerce/ownerSummary';
+import { ownerSummary, mergeNotes, noteTime, omzetSeries, type Periode } from '@/domains/commerce/ownerSummary';
 import { remainingOf } from '@/domains/commerce/settlement';
 import { buildSpkRows, spkCounts } from '@/domains/work/spkFlow';
 import { loadSpkConfig, loadSpkProgress, SPK_CHANGED_EVENT } from '@/domains/work/spkStore';
@@ -22,6 +22,7 @@ function readNotes(biz: string): any[] {
 export function OwnerSummaryPanel({ businessId, businessName, onOpenMenu }: { businessId: string; businessName?: string; onOpenMenu: (id: string) => void }) {
   const [p, setP] = useState<Periode>('HARI_INI');
   const [tick, setTick] = useState(0);
+  const [chartMode, setChartMode] = useState<'HARIAN' | 'BULANAN'>('HARIAN');
   useEffect(() => {
     const on = () => setTick(x => x + 1);
     window.addEventListener(SPK_CHANGED_EVENT, on);
@@ -35,10 +36,12 @@ export function OwnerSummaryPanel({ businessId, businessName, onOpenMenu }: { bu
     const s = ownerSummary(notes, topups, p);
     const cfg = loadSpkConfig(businessId);
     const spk = spkCounts(buildSpkRows(notes, loadSpkProgress(businessId), cfg.stages));
-    return { s, spk };
+    return { s, spk, notes };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, p, tick]);
-  const { s, spk } = data;
+  const { s, spk, notes } = data;
+  const series = useMemo(() => omzetSeries(notes, chartMode), [notes, chartMode]);
+  const seriesMax = Math.max(1, ...series.map(x => x.value));
   const max = Math.max(1, s.cash, s.transfer);
   const today = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -63,6 +66,30 @@ export function OwnerSummaryPanel({ businessId, businessName, onOpenMenu }: { bu
         <div className={card}><div className="text-xs text-slate-500">Uang diterima</div><div className="text-lg sm:text-xl font-black text-emerald-600 mt-1">{rp(s.received)}</div><div className="text-[11px] text-slate-500">Tunai {rp(s.cash)} · Transfer {rp(s.transfer)}</div></div>
         <div className={card}><div className="text-xs text-slate-500">Belum dibayar</div><div className="text-lg sm:text-xl font-black text-amber-600 mt-1">{rp(s.piutang)}</div><div className="text-[11px] text-slate-500">{s.unpaidCount} nota (semua periode)</div></div>
         <div className={card}><div className="text-xs text-slate-500">Jumlah nota</div><div className="text-lg sm:text-xl font-black text-[#0F2547] dark:text-white mt-1">{s.notaCount}</div><div className="text-[11px] text-slate-500">pada periode ini</div></div>
+      </div>
+
+      <div className={card}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <div className="text-sm font-bold text-[#0F2547] dark:text-white">Grafik Omzet</div>
+            <div className="text-[11px] text-slate-500">{chartMode === 'HARIAN' ? '7 hari terakhir' : '6 bulan terakhir'} · total {rp(series.reduce((a, x) => a + x.value, 0))}</div>
+          </div>
+          <div className="flex gap-1.5">
+            {([['HARIAN', 'Harian'], ['BULANAN', 'Bulanan']] as Array<['HARIAN' | 'BULANAN', string]>).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setChartMode(k)}
+                className={`px-3 py-1 rounded-full text-xs font-bold border cursor-pointer ${chartMode === k ? 'bg-[#1f3a8a] text-white border-[#1f3a8a]' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'}`}>{l}</button>
+            ))}
+          </div>
+        </div>
+        <div className="flex items-end gap-1.5 sm:gap-3 h-44">
+          {series.map((x, i) => (
+            <div key={x.label + i} className="flex-1 flex flex-col items-center justify-end h-full min-w-0" title={`${x.label}: ${rp(x.value)} (${x.count} nota)`}>
+              <div className="text-[9px] sm:text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1 whitespace-nowrap">{x.value > 0 ? (x.value >= 1000000 ? `${(x.value / 1000000).toFixed(1).replace('.', ',')}jt` : `${Math.round(x.value / 1000)}rb`) : ''}</div>
+              <div className={`w-full max-w-[44px] rounded-t-md ${i === series.length - 1 ? 'bg-orange-500' : 'bg-[#1f3a8a]'}`} style={{ height: `${Math.max(x.value > 0 ? 4 : 1, (x.value / seriesMax) * 100)}%`, opacity: x.value > 0 ? 1 : 0.25 }} />
+              <div className="text-[9px] sm:text-[10px] text-slate-500 mt-1 text-center leading-tight truncate w-full">{x.label}</div>
+            </div>
+          ))}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">

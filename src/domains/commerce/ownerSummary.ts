@@ -47,3 +47,25 @@ export function ownerSummary<T extends Note>(notes: T[], topups: any[], p: Perio
   const allMoney: MoneyEntry[] = moneyEntries(normalized, topups).slice(0, 5);
   return { omzet, notaCount: inPeriod.length, piutang, unpaidCount: unpaid.length, cash: money.cash, transfer: money.transfer, received: money.total, latest, latestPayments: allMoney };
 }
+
+/** Data grafik omzet: HARIAN = 7 hari terakhir (termasuk hari ini), BULANAN = 6 bulan terakhir (termasuk bulan ini). */
+export function omzetSeries(notes: Array<{ status?: string; date?: string; total?: number }>, mode: 'HARIAN' | 'BULANAN', now = new Date()) {
+  const live = notes.filter(n => n && n.status !== 'CANCELLED');
+  const out: Array<{ label: string; value: number; count: number }> = [];
+  if (mode === 'HARIAN') {
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const from = d.getTime(), to = from + 86400000;
+      const hit = live.filter(n => { const t = noteTime(n.date); return t >= from && t < to; });
+      out.push({ label: d.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric' }), value: hit.reduce((s, n) => s + (Number(n.total) || 0), 0), count: hit.length });
+    }
+  } else {
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const from = d.getTime(), to = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+      const hit = live.filter(n => { const t = noteTime(n.date); return t >= from && t < to; });
+      out.push({ label: d.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' }), value: hit.reduce((s, n) => s + (Number(n.total) || 0), 0), count: hit.length });
+    }
+  }
+  return out;
+}
