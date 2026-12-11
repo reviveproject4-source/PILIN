@@ -969,6 +969,8 @@ export function KasirTransactionWorkspace({
   const [spkConfig, setSpkConfig] = useState<SpkConfig>(() => loadSpkConfig(isDemo ? 'demo-tenant' : businessId));
   const [spkProgress, setSpkProgress] = useState<SpkProgress[]>(() => loadSpkProgress(isDemo ? 'demo-tenant' : businessId));
   const [showUangModal, setShowUangModal] = useState(false);
+  // Nota dibuka dari Rekap: setelah ditutup, kembali ke daftar Rekap.
+  const [receiptFromRekap, setReceiptFromRekap] = useState(false);
   useEffect(() => {
     const biz = isDemo ? 'demo-tenant' : businessId;
     const reload = () => { setSpkConfig(loadSpkConfig(biz)); setSpkProgress(loadSpkProgress(biz)); };
@@ -977,6 +979,10 @@ export function KasirTransactionWorkspace({
     window.addEventListener('storage', reload);
     return () => { window.removeEventListener(SPK_CHANGED_EVENT, reload); window.removeEventListener('storage', reload); };
   }, [businessId, isDemo]);
+  useEffect(() => {
+    if (!activeReceiptTrx && receiptFromRekap) { setReceiptFromRekap(false); setShowHistoryModal(true); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeReceiptTrx]);
   const handleSetSpkStage = (notaId: string, idx: number) => {
     const biz = isDemo ? 'demo-tenant' : businessId;
     const next = setStage(loadSpkProgress(biz), notaId, idx, spkConfig.stages, actorName, new Date().toISOString());
@@ -5204,7 +5210,7 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
         <RekapTransaksiModal
           transactions={recentTransactions}
           onClose={() => setShowHistoryModal(false)}
-          onPrint={t => { setShowHistoryModal(false); setActiveReceiptTrx(t); }}
+          onPrint={t => { setShowHistoryModal(false); setReceiptFromRekap(true); setActiveReceiptTrx(t); }}
           onWa={t => handleSendDirectWaReceipt(t)}
           customerIdFor={phone => customerList.find(c => samePhone(c.phone, phone))?.id || ''}
         />

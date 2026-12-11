@@ -229,7 +229,7 @@ export function DashboardTopBar({
             title="Pulihkan dan sinkronkan seluruh cadangan data pelanggan"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Pulihkan Cadangan Data</span>
+            <span className="hidden sm:inline">Pulihkan Cadangan Data</span>
           </button>
         )}
 

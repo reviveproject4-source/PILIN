@@ -175,7 +175,7 @@ export function RekapTransaksiModal<T extends BoardTrx>({
           {rows.length === 0 ? (
             <div className="p-6 text-center text-slate-400 text-xs">Tidak ada transaksi yang cocok.</div>
           ) : rows.map(t => (
-            <div key={t.id} className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs space-y-2.5 shadow-sm">
+            <div key={t.id} role="button" tabIndex={0} onClick={() => onPrint(t)} onKeyDown={e => { if (e.key === 'Enter') onPrint(t); }} title="Buka nota lengkap (cetak & kirim WA)" className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs space-y-2.5 shadow-sm cursor-pointer hover:border-blue-400 active:scale-[0.99] transition-all">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-sm text-slate-900 dark:text-white break-words">{t.customer}</div>
@@ -194,7 +194,10 @@ export function RekapTransaksiModal<T extends BoardTrx>({
                   <div className={`font-bold text-[12px] ${isPaid(t) ? 'text-emerald-600' : 'text-amber-600'}`}>{isPaid(t) ? 'Lunas' : `Belum Lunas · sisa ${rp(remainingOf(t))}`}</div>
                   <div className="font-extrabold text-lg text-slate-900 dark:text-white">{rp(t.total)}</div>
                 </div>
-                <div className="text-right text-[11px] text-slate-500">Dibayar<div className="font-bold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
+                <div className="flex items-end gap-3">
+                  <div className="text-right text-[11px] text-slate-500">Dibayar<div className="font-bold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
+                  <span className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-bold text-[11px]">Lihat</span>
+                </div>
               </div>
             </div>
           ))}
