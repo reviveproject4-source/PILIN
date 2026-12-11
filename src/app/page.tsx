@@ -26,15 +26,13 @@ function MainErpAppContent() {
   const [isDemoMode, setIsDemoMode] = useState<boolean>(demoParam);
   const [restoring, setRestoring] = useState<boolean>(!demoParam && !roleParam);
 
-  // Tetap masuk: pulihkan login dari sesi server bila masih berlaku (maks. 14 hari, sampai Keluar ditekan).
+  // Tetap masuk: selama belum menekan Keluar, buka aplikasi langsung masuk ke Beranda tanpa login ulang.
   useEffect(() => {
     if (demoParam || roleParam) { setRestoring(false); return; }
     let alive = true;
     restoreSessionAction()
       .then((res) => {
         if (!alive || !res.success || !res.role) return;
-        const localBiz = TenantService.getOnboardingData()?.businessId;
-        if (!localBiz || localBiz !== res.businessId) return; // konteks usaha di perangkat berbeda: login ulang
         setActiveRole(res.role as DashboardRole);
         setActiveUserName(res.displayName || '');
         setIsDemoMode(false);

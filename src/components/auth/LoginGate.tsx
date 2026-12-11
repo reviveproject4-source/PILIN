@@ -30,6 +30,7 @@ import {
 } from '@/app/actions/authActions';
 import { TenantService } from '@/domains/tenant/tenantService';
 import { RetentionDomainService } from '@/domains/retention/retentionDomainService';
+import { getDeviceId } from '@/lib/deviceId';
 
 interface LoginGateProps {
   onLoginSuccess: (role: DashboardRole, username: string, isDemo: boolean) => void;
@@ -138,7 +139,9 @@ export function LoginGate({
         selectedRole,
         cleanUsername,
         cleanPassword,
-        clientKnownPassword
+        clientKnownPassword,
+        undefined,
+        getDeviceId()
       );
 
       if (!verifyRes.success) {

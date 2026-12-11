@@ -1,12 +1,12 @@
 /** Tes aturan satu nomor satu perangkat. Jalankan: npx --yes tsx src/tests/sessionLockSuite.ts */
 import { claimEmployeeSlot, releaseEmployeeSlot, SESSION_IN_USE_MESSAGE, type SessionLockStore } from '../domains/people/sessionLockCore';
 
-interface Row { hash: string; biz: string; subj: string; expires: number; revoked: boolean }
+interface Row { hash: string; biz: string; subj: string; expires: number; revoked: boolean; dev: string | null }
 class Mem implements SessionLockStore {
   rows: Row[] = [];
-  add(hash: string, biz: string, subj: string, expires: number) { this.rows.push({ hash, biz, subj, expires, revoked: false }); }
+  add(hash: string, biz: string, subj: string, expires: number, dev: string | null = 'devA_hp_kasir_0001') { this.rows.push({ hash, biz, subj, expires, revoked: false, dev }); }
   async revokeExpired(b: string, s: string, now: Date) { this.rows.filter(r => r.biz === b && r.subj === s && !r.revoked && r.expires <= now.getTime()).forEach(r => (r.revoked = true)); }
-  async listActiveHashes(b: string, s: string, now: Date) { return this.rows.filter(r => r.biz === b && r.subj === s && !r.revoked && r.expires > now.getTime()).map(r => r.hash); }
+  async listActive(b: string, s: string, now: Date) { return this.rows.filter(r => r.biz === b && r.subj === s && !r.revoked && r.expires > now.getTime()).map(r => ({ hash: r.hash, deviceId: r.dev })); }
   async revokeByHash(h: string) { this.rows.filter(r => r.hash === h).forEach(r => (r.revoked = true)); }
   async revokeAll(b: string, s: string, now: Date) { const a = this.rows.filter(r => r.biz === b && r.subj === s && !r.revoked && r.expires > now.getTime()); a.forEach(r => (r.revoked = true)); return a.length; }
 }
@@ -53,6 +53,29 @@ const TRIO = 'biz-trio', BENGKEL = 'biz-bengkel';
     eq(m.rows.map(r => r.revoked), [true, false, false]);
     eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', ownTokenHash: 'desktopB', now }), 'FREE');
     eq(await releaseEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', now }), 0 + 0);
+  });
+  const HP = 'devA_hp_kasir_0001', DESK = 'devB_desktop_00001';
+  await t('KEJADIAN 11 DES: HP yang sama login lagi setelah cookie hilang -> BOLEH', async () => {
+    const m = new Mem(); m.add('lama', TRIO, 'k1', FUT, HP);
+    eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', ownTokenHash: null, deviceId: HP, now }), 'FREE');
+    eq(m.rows[0].revoked, true, 'sesi lama di HP yang sama diganti');
+  });
+  await t('KEJADIAN 11 DES: sesi lama tanpa kode perangkat tidak menghalangi', async () => {
+    const m = new Mem(); m.add('lama7des', TRIO, 'k1', FUT, null);
+    eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', ownTokenHash: null, deviceId: HP, now }), 'FREE');
+  });
+  await t('Nomor sama, perangkat BEDA (HP aktif, desktop mencoba) -> DITOLAK', async () => {
+    const m = new Mem(); m.add('hp', TRIO, 'k1', FUT, HP);
+    eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', ownTokenHash: null, deviceId: DESK, now }), 'IN_USE');
+    eq(m.rows[0].revoked, false, 'HP tidak terganggu');
+  });
+  await t('Setelah HP Keluar, desktop boleh masuk', async () => {
+    const m = new Mem(); m.add('hp', TRIO, 'k1', FUT, HP); await m.revokeByHash('hp');
+    eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', deviceId: DESK, now }), 'FREE');
+  });
+  await t('Kode perangkat ngawur dianggap tidak ada (tidak bisa menyamar)', async () => {
+    const m = new Mem(); m.add('hp', TRIO, 'k1', FUT, HP);
+    eq(await claimEmployeeSlot(m, { businessId: TRIO, subjectId: 'k1', deviceId: "x' or 1=1", now }), 'IN_USE');
   });
   await t('Pesan penolakan jelas', async () => {
     if (!/sedang digunakan|sudah login/.test(SESSION_IN_USE_MESSAGE)) throw new Error('pesan');

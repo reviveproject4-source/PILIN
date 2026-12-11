@@ -831,7 +831,8 @@ export async function verifyTenantLoginAction(
   identifier: string,
   passwordInput: string,
   clientKnownPassword?: string,
-  clientKnownEmployees?: any[]
+  clientKnownEmployees?: any[],
+  deviceId?: string
 ): Promise<TenantLoginResult> {
   const result = await verifyTenantLoginCore(role, identifier, passwordInput, clientKnownPassword, clientKnownEmployees);
   if (result.success && result.tenant?.businessId) {
@@ -842,6 +843,7 @@ export async function verifyTenantLoginAction(
       subjectType: isOwner ? 'OWNER' : 'EMPLOYEE',
       subjectId: result.employee?.id ?? null,
       displayName: result.employee?.fullName ?? result.tenant.ownerName ?? null,
+      deviceId: deviceId ?? null,
     });
     if (created === 'IN_USE') {
       return { success: false, inUse: true, message: SESSION_IN_USE_MESSAGE };
