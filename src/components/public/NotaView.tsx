@@ -20,15 +20,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
 }
 
 
-export function NotaView({ s, photoUrl, expiresAt, spk }: { s: NotaShareSnapshot; photoUrl: string | null; expiresAt: string; spk?: PublicSpkStatus | null }) {
+export function NotaView({ s, photoUrl, expiresAt, spk, header }: { s: NotaShareSnapshot; photoUrl: string | null; expiresAt: string; spk?: PublicSpkStatus | null; header?: { name: string; address: string; logo: string | null } | null }) {
   const label = STATE_LABEL[s.state] || STATE_LABEL.LUNAS;
   return (
     <Shell>
 
       <div className="rounded-2xl bg-white shadow-sm overflow-hidden">
-        <div className="bg-[#0F2547] px-5 py-4 text-white">
-          <div className="text-xs opacity-70">Nota dari</div>
-          <div className="text-lg font-bold">{s.business_name}</div>
+        <div className="bg-[#0F2547] px-5 py-4 text-white flex items-center gap-3">
+          {header?.logo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={header.logo} alt="Logo usaha" className="h-14 w-14 shrink-0 rounded-xl bg-white object-contain p-1" />
+          )}
+          <div className="min-w-0">
+            <div className="text-lg font-bold leading-tight">{header?.name || s.business_name}</div>
+            {header?.address && <div className="mt-0.5 text-xs leading-snug opacity-80">{header.address}</div>}
+          </div>
         </div>
 
         {spk && spk.stages.length > 0 && (

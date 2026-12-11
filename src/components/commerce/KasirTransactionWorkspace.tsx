@@ -984,6 +984,64 @@ export function KasirTransactionWorkspace({
     if (!activeReceiptTrx && receiptFromRekap) { setReceiptFromRekap(false); setShowHistoryModal(true); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeReceiptTrx]);
+  // Tombol KEMBALI di HP: menutup jendela yang terbuka (atau kembali ke Beranda), bukan keluar aplikasi.
+  // Urutan tutup: nota -> jendela lain -> tab -> menu bawah ke Beranda.
+  const backLayers: Array<[boolean, () => void]> = [
+    [!!activeReceiptTrx, () => setActiveReceiptTrx(null)],
+    [showBroadcastModal, () => setShowBroadcastModal(false)],
+    [showTopupModal, () => setShowTopupModal(false)],
+    [showPosModal, () => setShowPosModal(false)],
+    [showSettleModal, () => setShowSettleModal(false)],
+    [showHistoryModal, () => setShowHistoryModal(false)],
+    [showSpkModal, () => setShowSpkModal(false)],
+    [showUangModal, () => setShowUangModal(false)],
+    [showPickupModal, () => setShowPickupModal(false)],
+    [showStatsModal, () => setShowStatsModal(false)],
+    [showMemberModal, () => setShowMemberModal(false)],
+    [showImportExportModal, () => setShowImportExportModal(false)],
+    [showEditProfileModal, () => setShowEditProfileModal(false)],
+    [showPrinterModal, () => setShowPrinterModal(false)],
+    [showAboutModal, () => setShowAboutModal(false)],
+    [showThemeModal, () => setShowThemeModal(false)],
+    [activeTab !== null, () => setActiveTab(null)],
+    [activeBottomNav !== 'BERANDA', () => setActiveBottomNav('BERANDA')],
+  ];
+  const layerOpen = backLayers.some(([open]) => open);
+  const backLayersRef = useRef(backLayers);
+  backLayersRef.current = backLayers;
+  const historyPushedRef = useRef(false);
+  const ignoreNextPopRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (layerOpen && !historyPushedRef.current) {
+      window.history.pushState({ pilinLayer: true }, '');
+      historyPushedRef.current = true;
+    } else if (!layerOpen && historyPushedRef.current) {
+      // Jendela ditutup lewat tombol X: buang langkah riwayat tambahan agar KEMBALI berikutnya tetap benar.
+      historyPushedRef.current = false;
+      ignoreNextPopRef.current = true;
+      window.history.back();
+    }
+  }, [layerOpen]);
+  useEffect(() => {
+    const onPop = () => {
+      if (ignoreNextPopRef.current) { ignoreNextPopRef.current = false; return; }
+      if (!historyPushedRef.current) return;
+      historyPushedRef.current = false;
+      const top = backLayersRef.current.find(([open]) => open);
+      if (top) top[1]();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  // Setelah satu jendela ditutup lewat KEMBALI, bila masih ada jendela lain terbuka, siapkan langkah KEMBALI berikutnya.
+  useEffect(() => {
+    if (layerOpen && !historyPushedRef.current && typeof window !== 'undefined') {
+      window.history.pushState({ pilinLayer: true }, '');
+      historyPushedRef.current = true;
+    }
+  });
+
   const handleSetSpkStage = (notaId: string, idx: number) => {
     const biz = isDemo ? 'demo-tenant' : businessId;
     const next = setStage(loadSpkProgress(biz), notaId, idx, spkConfig.stages, actorName, new Date().toISOString());
@@ -3728,15 +3786,15 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
 
       {/* THERMAL 58 MM RECEIPT & WA MODAL */}
       {activeReceiptTrx && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-5 space-y-4 text-slate-900 dark:text-slate-100">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl max-w-md w-full p-5 space-y-4 text-slate-900 dark:text-slate-100 max-h-[92vh] overflow-y-auto">
+            <div className="sticky top-0 z-10 -mx-5 -mt-5 px-5 pt-4 bg-white dark:bg-slate-900 rounded-t-2xl flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Printer className="w-4 h-4 text-emerald-500" />
                 <span>Nota Transaksi Kasir (Cetak & WA)</span>
               </h3>
-              <button onClick={() => setActiveReceiptTrx(null)} className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
-                <X className="w-5 h-5" />
+              <button onClick={() => setActiveReceiptTrx(null)} aria-label="Tutup nota" className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold">
+                <X className="w-4 h-4" /> Tutup
               </button>
             </div>
 

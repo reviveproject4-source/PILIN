@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { createSupabaseShareStore } from '@/lib/notaShareStore';
 import { readShare } from '@/domains/commerce/notaShareCore';
-import { loadPublicSpkStatus } from '@/lib/notaSpkStatus';
+import { loadPublicSpkStatus, loadPublicBusinessHeader } from '@/lib/notaSpkStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,6 +39,9 @@ export default async function NotaPublicPage({ params }: { params: { token: stri
     );
   }
 
-  const spk = result.snapshot.state === 'DIBATALKAN' ? null : await loadPublicSpkStatus(result.businessId, result.notaId);
-  return <NotaView s={result.snapshot} photoUrl={result.photoUrl} expiresAt={result.expiresAt} spk={spk} />;
+  const [spk, header] = await Promise.all([
+    result.snapshot.state === 'DIBATALKAN' ? Promise.resolve(null) : loadPublicSpkStatus(result.businessId, result.notaId),
+    loadPublicBusinessHeader(result.businessId),
+  ]);
+  return <NotaView s={result.snapshot} photoUrl={result.photoUrl} expiresAt={result.expiresAt} spk={spk} header={header} />;
 }

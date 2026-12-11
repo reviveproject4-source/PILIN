@@ -61,7 +61,7 @@ export default function PricingPage() {
                 </div>
 
                 <a
-                  href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+                  href="https://bit.ly/konsultasipilin"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full text-center bg-[#0F2547] hover:bg-[#0B1A32] text-white text-xs font-bold py-3 rounded-xl transition-all"
@@ -96,7 +96,7 @@ export default function PricingPage() {
                 </div>
 
                 <a
-                  href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+                  href="https://bit.ly/konsultasipilin"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full text-center bg-[#0F2547] hover:bg-[#0B1A32] text-white text-xs font-bold py-3 rounded-xl transition-all"
@@ -139,7 +139,7 @@ export default function PricingPage() {
                 </div>
 
                 <a
-                  href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+                  href="https://bit.ly/konsultasipilin"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full text-center bg-[#F26522] hover:bg-[#d95516] text-white text-xs font-bold py-3 rounded-xl transition-all shadow-md"
@@ -174,7 +174,7 @@ export default function PricingPage() {
                 </div>
 
                 <a
-                  href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+                  href="https://bit.ly/konsultasipilin"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full text-center bg-[#0F2547] hover:bg-[#0B1A32] text-white text-xs font-bold py-3 rounded-xl transition-all"

@@ -78,7 +78,7 @@ export default function Navbar() {
           </Link>
 
           <a
-            href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+            href="https://bit.ly/konsultasipilin"
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center bg-[#F26522] hover:bg-[#d95516] text-white text-sm font-bold px-5 py-2.5 rounded-lg shadow-md shadow-[#F26522]/20 transition-all hover:scale-[1.02]"
@@ -129,7 +129,7 @@ export default function Navbar() {
               Portal ERP
             </Link>
             <a
-              href="https://wa.me/62895397463215?text=Halo%20PILIN%2C%20saya%20ingin%20konsultasi"
+              href="https://bit.ly/konsultasipilin"
               target="_blank"
               rel="noopener noreferrer"
               className="w-full text-center bg-[#F26522] text-white text-sm font-bold py-2.5 rounded-lg shadow-md"
