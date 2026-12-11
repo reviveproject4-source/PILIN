@@ -176,32 +176,24 @@ export function RekapTransaksiModal<T extends BoardTrx>({
             <div className="p-6 text-center text-slate-400 text-xs">Tidak ada transaksi yang cocok.</div>
           ) : rows.map(t => (
             <div key={t.id} className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 text-xs space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
                   <div className="font-bold text-slate-900 dark:text-white break-words">{t.customer}</div>
-                  <div className="text-[11px] text-slate-500 font-mono">ID {customerIdFor(t.phone) || '-'}</div>
                   <div className="text-[11px] text-slate-500 font-mono">{t.phone}</div>
+                  <div className="text-[11px] text-slate-500 font-mono">{t.id}</div>
                 </div>
                 <div className="text-right shrink-0 space-y-1">
-                  <div className="text-[11px] text-slate-500 font-mono">{t.id}</div>
                   <StateBadge trx={t} />
+                  <div className="font-extrabold text-sm text-slate-900 dark:text-white">{rp(t.total)}</div>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] border-t border-slate-200 dark:border-slate-800 pt-2">
                 <div><span className="text-slate-500">Tanggal masuk</span><div className="font-bold text-slate-900 dark:text-white">{[formatDate(t.date), t.time].filter(Boolean).join(' · ') || '-'}</div></div>
+                <div className="text-right"><span className="text-slate-500">Dibayar{isPaid(t) ? '' : t.pay_on_pickup ? ' (belum)' : ' (DP)'}</span><div className="font-extrabold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
                 <div><span className="text-slate-500">Tanggal selesai</span><div className="font-bold text-slate-900 dark:text-white">{formatDate(t.estimatedCompletion) || '-'}</div></div>
-                <div><span className="text-slate-500">Nominal nota</span><div className="font-extrabold text-slate-900 dark:text-white">{rp(t.total)}</div></div>
-                <div><span className="text-slate-500">Dibayar{isPaid(t) ? '' : t.pay_on_pickup ? ' (belum)' : ' (DP)'}</span><div className="font-extrabold text-emerald-700 dark:text-emerald-400">{rp(paidAmount(t))}</div></div>
-                {!isPaid(t) && <div className="col-span-2"><span className="text-slate-500">Sisa tagihan</span><div className="font-extrabold text-amber-600 dark:text-amber-400">{rp(remainingOf(t))}</div></div>}
-                <div className="col-span-2 text-slate-500">{t.service} ({t.qty}x)</div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button onClick={() => onPrint(t)} className="px-2.5 py-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer">
-                  <Printer className="w-3.5 h-3.5 text-blue-500" /><span>Cetak Nota</span>
-                </button>
-                <button onClick={() => onWa(t)} className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded text-[11px] flex items-center gap-1 cursor-pointer">
-                  <Send className="w-3.5 h-3.5" /><span>Kirim WA</span>
-                </button>
+                {isPaid(t)
+                  ? <div className="text-right"><span className="text-slate-500">Tanggal lunas</span><div className="font-bold text-slate-900 dark:text-white">{formatDate((t as any).settled_at || t.date) || '-'}</div></div>
+                  : <div className="text-right"><span className="text-slate-500">Sisa tagihan</span><div className="font-extrabold text-amber-600 dark:text-amber-400">{rp(remainingOf(t))}</div></div>}
               </div>
             </div>
           ))}
@@ -289,13 +281,18 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
                   onClick={() => { setSelectedId(t.id); setMsg(null); }}
                   className="w-full text-left p-3 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-blue-500 flex items-center justify-between gap-2 cursor-pointer"
                 >
-                  <div className="min-w-0 text-xs">
+                  <div className="min-w-0 flex-1 text-xs">
                     <div className="font-bold text-slate-900 dark:text-white break-words">{t.customer}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">{t.id} · {t.phone}</div>
-                    <div className="text-[11px] text-slate-500">{[formatDate(t.date), t.time].filter(Boolean).join(' · ')}</div>
+                    <div className="text-[11px] text-slate-500 font-mono">{t.id}</div>
+                    <div className="text-[11px] text-slate-500">Masuk: {[formatDate(t.date), t.time].filter(Boolean).join(' · ') || '-'}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <StateBadge trx={t} />
+                    <div className="text-right text-xs space-y-1">
+                      <StateBadge trx={t} />
+                      {isPaid(t)
+                        ? <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-bold">Lunas: {formatDate((t as any).settled_at || t.date) || '-'}</div>
+                        : <div className="text-[11px] font-extrabold text-amber-600 dark:text-amber-400">Sisa {rp(remainingOf(t))}</div>}
+                    </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </div>
                 </button>
@@ -308,8 +305,10 @@ export function PelunasanPengambilanModal<T extends BoardTrx>({
           <div className="space-y-4 text-xs">
             <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
               <div className="font-bold text-sm text-slate-900 dark:text-white">{selected.customer}</div>
-              <div className="font-mono text-slate-500">{selected.phone}</div>
-              <div className="flex justify-between pt-2"><span className="text-slate-500">Total nota</span><span className="font-bold text-slate-900 dark:text-white">{rp(selected.total)}</span></div>
+              <div className="font-mono text-slate-500">{selected.id}</div>
+              <div className="flex justify-between pt-2"><span className="text-slate-500">Tanggal masuk</span><span className="font-bold text-slate-900 dark:text-white">{[formatDate(selected.date), selected.time].filter(Boolean).join(' · ') || '-'}</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Tanggal pelunasan</span><span className="font-bold text-slate-900 dark:text-white">{isPaid(selected) ? (formatDate((selected as any).settled_at || selected.date) || '-') : 'Belum lunas'}</span></div>
+              <div className="flex justify-between"><span className="text-slate-500">Total nota</span><span className="font-bold text-slate-900 dark:text-white">{rp(selected.total)}</span></div>
               {selected.payment_type === 'DP' && !selected.pay_on_pickup && (
                 <div className="flex justify-between"><span className="text-slate-500">DP diterima</span><span className="font-bold text-slate-900 dark:text-white">{rp(selected.dp_amount || 0)}</span></div>
               )}

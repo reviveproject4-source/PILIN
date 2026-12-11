@@ -2123,21 +2123,6 @@ Pesan nota ini dikirim resmi dari No. WA Toko: ${profile.business_phone}`;
                 <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 transition-colors" />
               </button>
 
-              <button
-                type="button"
-                onClick={() => RetentionDomainService.openDirectWhatsApp('6281215566630', 'Halo CS PILIN ERP, saya butuh bantuan kasir')}
-                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-emerald-500 shadow-sm transition-all text-left flex items-center justify-between group cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">
-                    <Phone className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="font-bold text-sm text-slate-900 dark:text-white">Bantuan</div>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-purple-500 transition-colors" />
-              </button>
             </div>
           </div>
         </div>
