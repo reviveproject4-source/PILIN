@@ -8,12 +8,14 @@ import { loadSpkConfig, saveSpkConfig, SPK_CHANGED_EVENT } from '@/domains/work/
 export function SpkSettingsPanel({ businessId, businessName = 'Usaha Anda' }: { businessId: string; businessName?: string }) {
   const [stages, setStages] = useState<string[]>([]);
   const [tpl, setTpl] = useState('');
+  const [hours, setHours] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
 
   const load = () => {
     const c = loadSpkConfig(businessId);
     setStages(c.stages.slice(0, -1));
     setTpl(c.wa_template);
+    setHours(c.open_hours);
   };
   useEffect(() => {
     load();
@@ -28,11 +30,11 @@ export function SpkSettingsPanel({ businessId, businessName = 'Usaha Anda' }: { 
     const next = [...stages]; [next[i], next[j]] = [next[j], next[i]]; setStages(next);
   };
   const save = () => {
-    const saved = saveSpkConfig(businessId, { stages: normalizeStages(stages), wa_template: tpl });
-    setStages(saved.stages.slice(0, -1)); setTpl(saved.wa_template);
+    const saved = saveSpkConfig(businessId, { stages: normalizeStages(stages), wa_template: tpl, open_hours: hours });
+    setStages(saved.stages.slice(0, -1)); setTpl(saved.wa_template); setHours(saved.open_hours);
     setMsg('Tersimpan. Kasir langsung memakai tahap dan template ini.');
   };
-  const preview = renderTemplate(tpl || DEFAULT_WA_TEMPLATE, { nama: 'Ani', nota: 'NOT-2026-0901', usaha: businessName, total: 'Rp 50.000', tanggal: '12 Des 2026' });
+  const preview = renderTemplate(tpl || DEFAULT_WA_TEMPLATE, { nama: 'Ani', nota: 'NOT-2026-0901', usaha: businessName, total: 'Rp 50.000', tanggal: '12 Des 2026', jam_buka: hours });
 
   return (
     <div className="space-y-6 max-w-2xl">
@@ -68,7 +70,10 @@ export function SpkSettingsPanel({ businessId, businessName = 'Usaha Anda' }: { 
 
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
         <h3 className="text-sm font-bold text-white">Template WA notif selesai</h3>
-        <p className="text-[11px] text-slate-400">Isian otomatis: {'{nama}'} {'{nota}'} {'{usaha}'} {'{total}'} {'{tanggal}'}</p>
+        <label className="block text-xs font-bold text-slate-300">Hari &amp; jam buka</label>
+        <input value={hours} onChange={e => setHours(e.target.value)} maxLength={200} placeholder="Contoh: Senin–Sabtu 08.00–20.00, Minggu 09.00–15.00"
+          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white" />
+        <p className="text-[11px] text-slate-400">Isian otomatis: {'{nama}'} {'{nota}'} {'{usaha}'} {'{total}'} {'{tanggal}'} {'{jam_buka}'}. Baris yang isiannya kosong tidak ikut terkirim.</p>
         <textarea value={tpl} onChange={e => setTpl(e.target.value)} rows={4} maxLength={1000}
           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-sm text-white" />
         <button type="button" onClick={() => setTpl(DEFAULT_WA_TEMPLATE)} className="text-xs text-slate-400 hover:text-white flex items-center gap-1"><RotateCcw className="w-3.5 h-3.5" /> Pakai template bawaan</button>

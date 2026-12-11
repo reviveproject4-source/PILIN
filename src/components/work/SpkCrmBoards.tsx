@@ -135,7 +135,7 @@ export function CrmNotifSelesaiPanel<T extends NoteLike>({ notes, config, progre
       <Chips value={filter} onChange={setFilter} options={[['SIAP', `Siap dikabari (${rows.filter(r => r.waReady && !r.notifiedAt).length})`], ['PROSES', 'Masih proses'], ['SUDAH', 'Sudah dikabari'], ['SEMUA', 'Semua']]} />
       <div className="space-y-2">
         {shown.length === 0 ? <div className="p-6 text-center text-slate-400 text-xs bg-slate-50 dark:bg-slate-950 rounded-xl">Tidak ada nota.</div> : shown.map(r => {
-          const msg = renderTemplate(config.wa_template, { nama: r.trx.customer, nota: r.trx.id, usaha: businessName, total: rp(r.trx.total), tanggal: fmt(r.trx.estimatedCompletion) });
+          const msg = renderTemplate(config.wa_template, { nama: r.trx.customer, nota: r.trx.id, usaha: businessName, total: rp(r.trx.total), tanggal: fmt(r.trx.estimatedCompletion), jam_buka: config.open_hours });
           return (
             <div key={r.trx.id} className="p-3.5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between gap-3 shadow-sm">
               <div className="min-w-0 flex-1">

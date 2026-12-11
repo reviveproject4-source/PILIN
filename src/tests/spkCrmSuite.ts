@@ -18,6 +18,15 @@ t('Template WA: bawaan bila kosong, isian diganti', () => {
   eq(normalizeConfig({}).wa_template, DEFAULT_WA_TEMPLATE);
   eq(renderTemplate('Halo {nama}, nota {nota} di {usaha} selesai', { nama: 'Ani', nota: 'N1', usaha: 'Trio' }), 'Halo Ani, nota N1 di Trio selesai');
 });
+t('Jam buka: ikut terisi; bila kosong barisnya dibuang; template lama otomatis diperbarui', () => {
+  const c = normalizeConfig({ wa_template: 'Halo Kak {nama}, pesanan Anda dengan nota {nota} di {usaha} sudah selesai dan siap diambil. Terima kasih.', open_hours: 'Senin-Sabtu 08.00-20.00' });
+  const full = renderTemplate(c.wa_template, { nama: 'Ani', nota: 'N1', usaha: 'Trio', jam_buka: c.open_hours });
+  if (!full.includes('Hari & jam buka: Senin-Sabtu 08.00-20.00')) throw new Error(full);
+  const noHours = renderTemplate(c.wa_template, { nama: 'Ani', nota: 'N1', usaha: 'Trio', jam_buka: '' });
+  if (noHours.includes('jam buka')) throw new Error(noHours);
+  eq(noHours.split('\n').length, 2);
+  eq(normalizeConfig({ wa_template: 'Template saya {nama}' }).wa_template, 'Template saya {nama}', 'template buatan owner tidak diubah');
+});
 t('Semua nota tampil (lama & baru), yang dibatalkan tidak; nota baru mulai di tahap pertama', () => {
   const rows = buildSpkRows([note('A'), note('B', { status: 'CANCELLED' }), note('C')], [], STAGES, NOW);
   eq(rows.map(r => r.trx.id), ['A', 'C']); eq(rows[0].stageName, 'Diterima'); eq(rows[0].waReady, false);
